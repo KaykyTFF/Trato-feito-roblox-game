@@ -36,9 +36,9 @@ local SpellVfxPresets: { [string]: SpellVfxPreset } = {
 		secondaryColor = Color3.fromRGB(255, 220, 90),
 		particleCount = 12,
 		ringSize = 7,
-		shakeIntensity = 0.25,
-		shakeDuration = 0.16,
-		castDuration = 0.32,
+		shakeIntensity = 0.18,
+		shakeDuration = 0.12,
+		castDuration = 2.4,
 	},
 
 	FirePlus = {
@@ -48,9 +48,9 @@ local SpellVfxPresets: { [string]: SpellVfxPreset } = {
 		secondaryColor = Color3.fromRGB(255, 195, 55),
 		particleCount = 20,
 		ringSize = 11,
-		shakeIntensity = 0.45,
-		shakeDuration = 0.24,
-		castDuration = 0.4,
+		shakeIntensity = 0.28,
+		shakeDuration = 0.16,
+		castDuration = 3.2,
 	},
 
 	Water = {

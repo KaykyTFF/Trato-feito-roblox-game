@@ -15,6 +15,7 @@ local AreaBehavior = require(script.Parent.Behaviors.AreaBehavior)
 local BeamBehavior = require(script.Parent.Behaviors.BeamBehavior)
 local CooldownService = require(script.Parent.CooldownService)
 local DamageOverTimeBehavior = require(script.Parent.Behaviors.DamageOverTimeBehavior)
+local FlamethrowerBehavior = require(script.Parent.Behaviors.FlamethrowerBehavior)
 local HealthService = require(script.Parent.HealthService)
 local ManaService = require(script.Parent.ManaService)
 local ProjectileBehavior = require(script.Parent.Behaviors.ProjectileBehavior)
@@ -197,6 +198,20 @@ local function handleCastRequest(player: Player, spellId: unknown, direction: un
 		ProjectileBehavior.execute(character, origin, aimDir, spell, function(target, hitPos, dir)
 			handleHit(player, target, spell, hitPos, dir)
 		end)
+	elseif spell.behavior == "Flamethrower" then
+		if spellEffectEvent then
+			spellEffectEvent:FireAllClients("Stream", spell.id, origin, spell.color, character)
+		end
+		FlamethrowerBehavior.execute(
+			character,
+			spell,
+			function(target, hitPos, dir)
+				handleHit(player, target, spell, hitPos, dir)
+			end,
+			function()
+				return isStunnedHook ~= nil and isStunnedHook(character)
+			end
+		)
 	elseif spell.behavior == "Beam" then
 		BeamBehavior.execute(
 			character,

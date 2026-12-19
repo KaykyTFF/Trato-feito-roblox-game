@@ -332,6 +332,81 @@ local function spawnEnergyBeam(startPos: Vector3, endPos: Vector3, preset: Spell
 	triggerCameraShake(endPos, preset.shakeIntensity, preset.shakeDuration)
 end
 
+local function spawnFlamethrowerStream(casterModel: Model?, spellId: string, preset: SpellVfxPreset)
+	if not casterModel or not casterModel.Parent then
+		return
+	end
+	local isPlus = spellId == "FirePlus"
+	local duration = preset.castDuration
+	local length = isPlus and 28 or 22
+	local elapsed = 0
+	local spawnAccumulator = 0
+	local spawnInterval = 0.04
+
+	local conn: RBXScriptConnection? = nil
+	local function stop()
+		if conn then
+			conn:Disconnect()
+			conn = nil
+		end
+	end
+
+	conn = RunService.Heartbeat:Connect(function(dt)
+		if not casterModel.Parent then
+			stop()
+			return
+		end
+		local humanoid = casterModel:FindFirstChildOfClass("Humanoid")
+		if not humanoid or humanoid.Health <= 0 then
+			stop()
+			return
+		end
+
+		elapsed += dt
+		spawnAccumulator += dt
+
+		if spawnAccumulator >= spawnInterval then
+			spawnAccumulator -= spawnInterval
+			local hand = casterModel:FindFirstChild("RightHand") or casterModel:FindFirstChild("Right Arm")
+			local hrp = casterModel:FindFirstChild("HumanoidRootPart")
+			local lookDir = (hrp and hrp:IsA("BasePart")) and hrp.CFrame.LookVector or Vector3.new(0, 0, -1)
+			local startPos = (hand and hand:IsA("BasePart"))
+				and (hand.Position + lookDir * 0.65)
+				or ((hrp and hrp:IsA("BasePart")) and (hrp.Position + lookDir * 2.0) or casterModel:GetPivot().Position)
+
+			local spread = isPlus and 2.8 or 2.0
+			local endPos = startPos
+				+ lookDir * (length * (0.78 + math.random() * 0.28))
+				+ Vector3.new(
+					(math.random() * 2 - 1) * spread,
+					(math.random() * 2 - 0.6) * (spread * 0.6),
+					(math.random() * 2 - 1) * spread
+				)
+
+			local puff = makeVfxPart(
+				"FlameStreamPuff",
+				Enum.PartType.Ball,
+				Vector3.new(0.75, 0.75, 0.75),
+				startPos,
+				preset.secondaryColor,
+				Enum.Material.Neon,
+				0.15
+			)
+			local endSize = isPlus and 3.8 or 2.8
+			tweenAndDestroy(puff, TweenInfo.new(0.36 + math.random() * 0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+				Position = endPos,
+				Size = Vector3.new(endSize, endSize, endSize),
+				Color = preset.primaryColor,
+				Transparency = 1,
+			})
+		end
+
+		if elapsed >= duration then
+			stop()
+		end
+	end)
+end
+
 local function handleSpellEffect(
 	kind: string,
 	spellId: string,
@@ -349,6 +424,8 @@ local function handleSpellEffect(
 			SpellAnimationController.playCast(casterModel, spellId)
 		end
 		playCastVfx(position, preset)
+	elseif kind == "Stream" then
+		spawnFlamethrowerStream(casterModel, spellId, preset)
 	elseif kind == "Beam" and endPos then
 		local isPlasma = spellId == "Plasma"
 		local width = isPlasma and 2.5 or (spellId == "LightningPlus" and 1.35 or 0.85)
