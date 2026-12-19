@@ -8,6 +8,11 @@ local modules: { ModuleScript } = {
 	serverRoot.Core.DataStoreService,
 	serverRoot.Features.Mannequin.MannequinService,
 	serverRoot.Features.Combat.CombatService,
+	serverRoot.Features.Spells.ManaService,
+	serverRoot.Features.Spells.CooldownService,
+	serverRoot.Features.Spells.HealthService,
+	serverRoot.Features.Spells.SpellService,
+	serverRoot.Features.Spells.StatusService,
 }
 
 Loader.startAll(modules)
