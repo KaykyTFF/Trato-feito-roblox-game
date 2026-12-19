@@ -54,6 +54,105 @@ local function getCapacityFromData(data: PlayerSaveData): number
 	)
 end
 
+local function getLuckPercentFromData(data: PlayerSaveData): number
+	local rod = Gear[data.equippedGear.Rod]
+	local bait = Gear[data.equippedGear.Bait]
+	local boat = Gear[data.equippedGear.Boat]
+	local mult = (rod and rod.rarityBonus or 1)
+		* (bait and bait.rarityBonus or 1)
+		* (boat and boat.rarityBonus or 1)
+	local basePercent = math.floor(mult * 100 + 0.5)
+	return basePercent + (data.luckBonusPercent or 0)
+end
+
+local function formatMoney(amount: number): string
+	local formatted = string.format("%.2f", amount)
+	local intPart, decPart = string.match(formatted, "^(%-?%d+)(%.%d+)$")
+	if not intPart then
+		return formatted
+	end
+	while true do
+		local nextStr, k = string.gsub(intPart, "^(%-?%d+)(%d%d%d)", "%1,%2")
+		intPart = nextStr
+		if k == 0 then
+			break
+		end
+	end
+	return intPart .. (decPart or ".00")
+end
+
+local function makeStatRow(
+	parent: Instance,
+	rowName: string,
+	order: number,
+	iconText: string,
+	initialValue: string,
+	textColor: Color3,
+	plusBgColor: Color3
+): (TextLabel, TextButton)
+	local row = Instance.new("Frame")
+	row.Name = rowName
+	row.LayoutOrder = order
+	row.Size = UDim2.new(0, 260, 0, 40)
+	row.BackgroundTransparency = 1
+	row.Parent = parent
+
+	local layout = Instance.new("UIListLayout")
+	layout.FillDirection = Enum.FillDirection.Horizontal
+	layout.VerticalAlignment = Enum.VerticalAlignment.Center
+	layout.SortOrder = Enum.SortOrder.LayoutOrder
+	layout.Padding = UDim.new(0, 8)
+	layout.Parent = row
+
+	local icon = Instance.new("TextLabel")
+	icon.Name = "Icon"
+	icon.LayoutOrder = 1
+	icon.Size = UDim2.new(0, 34, 0, 34)
+	icon.BackgroundTransparency = 1
+	icon.Text = iconText
+	icon.TextSize = 26
+	icon.Font = Enum.Font.GothamBold
+	icon.Parent = row
+
+	local valueLabel = Instance.new("TextLabel")
+	valueLabel.Name = "Value"
+	valueLabel.LayoutOrder = 2
+	valueLabel.AutomaticSize = Enum.AutomaticSize.X
+	valueLabel.Size = UDim2.new(0, 0, 0, 36)
+	valueLabel.BackgroundTransparency = 1
+	valueLabel.Text = initialValue
+	valueLabel.TextColor3 = textColor
+	valueLabel.Font = Enum.Font.GothamBlack
+	valueLabel.TextSize = 26
+	valueLabel.TextXAlignment = Enum.TextXAlignment.Left
+	valueLabel.Parent = row
+
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = Color3.fromRGB(16, 20, 24)
+	stroke.Thickness = 2.4
+	stroke.Transparency = 0.05
+	stroke.Parent = valueLabel
+
+	local plusBtn = Instance.new("TextButton")
+	plusBtn.Name = "PlusButton"
+	plusBtn.LayoutOrder = 3
+	plusBtn.Size = UDim2.new(0, 22, 0, 22)
+	plusBtn.BackgroundColor3 = plusBgColor
+	plusBtn.Text = "+"
+	plusBtn.TextColor3 = Color3.fromRGB(18, 28, 22)
+	plusBtn.Font = Enum.Font.GothamBlack
+	plusBtn.TextSize = 18
+	plusBtn.BorderSizePixel = 0
+	plusBtn.AutoButtonColor = true
+	plusBtn.Parent = row
+
+	local plusCorner = Instance.new("UICorner")
+	plusCorner.CornerRadius = UDim.new(0, 3)
+	plusCorner.Parent = plusBtn
+
+	return valueLabel, plusBtn
+end
+
 local function buildHud(playerGui: PlayerGui)
 	local existing = playerGui:FindFirstChild("FishingHud")
 	if existing then
@@ -66,37 +165,70 @@ local function buildHud(playerGui: PlayerGui)
 	screenGui.Parent = playerGui
 	janitor:add(screenGui)
 
-	-- Barra superior compacta (dinheiro, nível, horário/clima, inventário)
-	local topBar = Instance.new("Frame")
-	topBar.Name = "TopBar"
-	topBar.Position = UDim2.new(0, 14, 0, 14)
-	topBar.Size = UDim2.new(0, 520, 0, 38)
-	topBar.BackgroundColor3 = Color3.fromRGB(20, 24, 34)
-	topBar.BackgroundTransparency = 0.14
-	topBar.BorderSizePixel = 0
-	topBar.Parent = screenGui
+	-- HUD flutuante de Sorte / Gemas / Dinheiro (estilo limpo sem caixa de fundo)
+	local statsStack = Instance.new("Frame")
+	statsStack.Name = "CurrencyHud"
+	statsStack.Position = UDim2.new(0, 18, 0, 18)
+	statsStack.Size = UDim2.new(0, 280, 0, 132)
+	statsStack.BackgroundTransparency = 1
+	statsStack.Parent = screenGui
 
-	local topCorner = Instance.new("UICorner")
-	topCorner.CornerRadius = UDim.new(0, 8)
-	topCorner.Parent = topBar
+	local stackLayout = Instance.new("UIListLayout")
+	stackLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	stackLayout.Padding = UDim.new(0, 4)
+	stackLayout.Parent = statsStack
 
+	local luckValueLabel, luckPlusBtn = makeStatRow(
+		statsStack,
+		"LuckRow",
+		1,
+		"🍀",
+		"100%",
+		Color3.fromRGB(92, 212, 108),
+		Color3.fromRGB(58, 175, 86)
+	)
+	local gemsValueLabel, gemsPlusBtn = makeStatRow(
+		statsStack,
+		"GemsRow",
+		2,
+		"💎",
+		"0",
+		Color3.fromRGB(135, 192, 255),
+		Color3.fromRGB(108, 162, 212)
+	)
+	local moneyValueLabel, moneyPlusBtn = makeStatRow(
+		statsStack,
+		"MoneyRow",
+		3,
+		"💵",
+		"0.00",
+		Color3.fromRGB(158, 224, 152),
+		Color3.fromRGB(104, 182, 118)
+	)
+
+	-- Linha compacta de nível / inventário / horário / clima
 	local statsLabel = Instance.new("TextLabel")
 	statsLabel.BackgroundTransparency = 1
-	statsLabel.Position = UDim2.new(0, 12, 0, 0)
-	statsLabel.Size = UDim2.new(1, -24, 1, 0)
+	statsLabel.Position = UDim2.new(0, 18, 0, 154)
+	statsLabel.Size = UDim2.new(0, 320, 0, 20)
 	statsLabel.Font = Enum.Font.GothamBold
 	statsLabel.TextSize = 13
 	statsLabel.TextColor3 = Color3.fromRGB(235, 242, 255)
 	statsLabel.TextXAlignment = Enum.TextXAlignment.Left
-	statsLabel.Text = "$0  |  Nv. 1  |  Inv: 0/15  |  Day / Sunny"
-	statsLabel.Parent = topBar
+	statsLabel.Text = "Nv. 1  |  Inv: 0/15  |  Day / Sunny"
+	statsLabel.Parent = screenGui
+
+	local infoStroke = Instance.new("UIStroke")
+	infoStroke.Color = Color3.fromRGB(16, 20, 24)
+	infoStroke.Thickness = 1.6
+	infoStroke.Parent = statsLabel
 
 	-- Feedback flutuante
 	local feedbackLabel = Instance.new("TextLabel")
 	feedbackLabel.BackgroundColor3 = Color3.fromRGB(20, 24, 34)
-	feedbackLabel.BackgroundTransparency = 0.2
-	feedbackLabel.Position = UDim2.new(0, 14, 0, 58)
-	feedbackLabel.Size = UDim2.new(0, 420, 0, 26)
+	feedbackLabel.BackgroundTransparency = 0.25
+	feedbackLabel.Position = UDim2.new(0, 18, 0, 178)
+	feedbackLabel.Size = UDim2.new(0, 360, 0, 24)
 	feedbackLabel.Font = Enum.Font.Gotham
 	feedbackLabel.TextSize = 12
 	feedbackLabel.TextColor3 = Color3.fromRGB(215, 235, 255)
@@ -108,6 +240,20 @@ local function buildHud(playerGui: PlayerGui)
 	local fbCorner = Instance.new("UICorner")
 	fbCorner.CornerRadius = UDim.new(0, 6)
 	fbCorner.Parent = feedbackLabel
+
+	janitor:add(luckPlusBtn.Activated:Connect(function()
+		feedbackLabel.Text = "  Boost de Sorte em breve (conectável à loja/gemas)."
+		feedbackLabel.TextColor3 = Color3.fromRGB(150, 255, 165)
+	end))
+	janitor:add(gemsPlusBtn.Activated:Connect(function()
+		feedbackLabel.Text = "  Loja de Gemas (Developer Products) em breve."
+		feedbackLabel.TextColor3 = Color3.fromRGB(150, 205, 255)
+	end))
+	janitor:add(moneyPlusBtn.Activated:Connect(function()
+		activeTab = "Shop"
+		feedbackLabel.Text = "  Venda peixes na Loja para ganhar dinheiro!"
+		feedbackLabel.TextColor3 = Color3.fromRGB(175, 245, 165)
+	end))
 
 	-- Botões de navegação na direita
 	local nav = Instance.new("Frame")
@@ -167,9 +313,11 @@ local function buildHud(playerGui: PlayerGui)
 		if not currentData then
 			return
 		end
+		luckValueLabel.Text = string.format("%d%%", getLuckPercentFromData(currentData))
+		gemsValueLabel.Text = string.format("%d", currentData.gems or 0)
+		moneyValueLabel.Text = formatMoney(currentData.money or 0)
 		statsLabel.Text = string.format(
-			"$%d  |  Nv. %d  |  Inv: %d/%d  |  %s / %s",
-			currentData.money,
+			"Nv. %d  |  Inv: %d/%d  |  %s / %s",
 			currentData.level,
 			#currentData.inventory,
 			getCapacityFromData(currentData),

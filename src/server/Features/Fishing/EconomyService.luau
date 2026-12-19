@@ -57,6 +57,44 @@ function EconomyService.spendMoney(player: Player, amount: number, reason: strin
 	return true
 end
 
+function EconomyService.getGems(player: Player): number
+	local data = PlayerDataService.getData(player)
+	return data and data.gems or 0
+end
+
+function EconomyService.addGems(player: Player, amount: number, reason: string): boolean
+	if amount <= 0 or amount ~= amount or amount == math.huge then
+		return false
+	end
+	local data = PlayerDataService.getData(player)
+	if not data then
+		return false
+	end
+	data.gems += math.floor(amount)
+	PlayerDataService.sync(player)
+	if transactionHook then
+		transactionHook(player, amount, "Gems:" .. reason)
+	end
+	return true
+end
+
+function EconomyService.spendGems(player: Player, amount: number, reason: string): boolean
+	if amount < 0 or amount ~= amount or amount == math.huge then
+		return false
+	end
+	local cost = math.floor(amount)
+	local data = PlayerDataService.getData(player)
+	if not data or data.gems < cost then
+		return false
+	end
+	data.gems -= cost
+	PlayerDataService.sync(player)
+	if transactionHook then
+		transactionHook(player, -cost, "Gems:" .. reason)
+	end
+	return true
+end
+
 function EconomyService.addXp(player: Player, amount: number)
 	if amount <= 0 then
 		return

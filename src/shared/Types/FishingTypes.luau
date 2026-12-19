@@ -84,6 +84,8 @@ export type EquippedGear = {
 export type PlayerSaveData = {
 	schemaVersion: number,
 	money: number,
+	gems: number,
+	luckBonusPercent: number,
 	level: number,
 	xp: number,
 	inventory: { CaughtFish },

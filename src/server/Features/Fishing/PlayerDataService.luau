@@ -43,6 +43,8 @@ local function buildDefaultData(): PlayerSaveData
 	return {
 		schemaVersion = CURRENT_SCHEMA_VERSION,
 		money = 0,
+		gems = 0,
+		luckBonusPercent = 0,
 		level = 1,
 		xp = 0,
 		inventory = {},
