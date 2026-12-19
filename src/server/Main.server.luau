@@ -13,6 +13,14 @@ local modules: { ModuleScript } = {
 	serverRoot.Features.Spells.HealthService,
 	serverRoot.Features.Spells.SpellService,
 	serverRoot.Features.Spells.StatusService,
+	serverRoot.Features.Fishing.PlayerDataService,
+	serverRoot.Features.Fishing.EconomyService,
+	serverRoot.Features.Fishing.InventoryService,
+	serverRoot.Features.Fishing.GearService,
+	serverRoot.Features.Fishing.ZoneService,
+	serverRoot.Features.Fishing.WorldTimeService,
+	serverRoot.Features.Fishing.FishingService,
+	serverRoot.Features.Fishing.ShopService,
 }
 
 Loader.startAll(modules)

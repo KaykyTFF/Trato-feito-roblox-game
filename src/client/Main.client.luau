@@ -10,6 +10,9 @@ local modules: { ModuleScript } = {
 	clientRoot.Features.Spells.SpellVfxController,
 	clientRoot.Features.Spells.SpellInputController,
 	clientRoot.Features.Spells.SpellGuiController,
+	clientRoot.Features.Fishing.FishingController,
+	clientRoot.Features.Fishing.FishingMinigameController,
+	clientRoot.Features.Fishing.FishingHudController,
 }
 
 Loader.startAll(modules)
