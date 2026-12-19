@@ -2,7 +2,7 @@
 
 export type ElementId = "Fire" | "Water" | "Lightning"
 
-export type BehaviorType = "Projectile" | "Area" | "DamageOverTime"
+export type BehaviorType = "Projectile" | "Area" | "DamageOverTime" | "Beam"
 
 export type StatusId = "Burning" | "Wet" | "Stunned" | "Obscured"
 
@@ -36,6 +36,9 @@ export type SpellDefinition = {
 	bonusDamageIfWet: number?,
 	bonusStunIfWetDuration: number?,
 	accuracyMultiplier: number?,
+	beamWidth: number?,
+	cloudHeight: number?,
+	liftVelocity: number?,
 	statuses: { StatusApplication },
 }
 

@@ -12,6 +12,7 @@ local SpellTypes = require(ReplicatedStorage.Shared.Types.SpellTypes)
 local Validation = require(script.Parent.Parent.Parent.Core.Validation)
 
 local AreaBehavior = require(script.Parent.Behaviors.AreaBehavior)
+local BeamBehavior = require(script.Parent.Behaviors.BeamBehavior)
 local CooldownService = require(script.Parent.CooldownService)
 local DamageOverTimeBehavior = require(script.Parent.Behaviors.DamageOverTimeBehavior)
 local HealthService = require(script.Parent.HealthService)
@@ -93,6 +94,10 @@ local function handleHit(caster: Player, target: Model, spell: SpellDefinition, 
 
 	if spell.knockbackForce and spell.knockbackForce > 0 then
 		HealthService.applyKnockback(target, dir, spell.knockbackForce)
+	end
+
+	if spell.liftVelocity and spell.liftVelocity > 0 then
+		HealthService.applyLift(target, spell.liftVelocity)
 	end
 
 	if statusHook then
@@ -192,8 +197,23 @@ local function handleCastRequest(player: Player, spellId: unknown, direction: un
 		ProjectileBehavior.execute(character, origin, aimDir, spell, function(target, hitPos, dir)
 			handleHit(player, target, spell, hitPos, dir)
 		end)
+	elseif spell.behavior == "Beam" then
+		BeamBehavior.execute(
+			character,
+			origin,
+			aimDir,
+			spell,
+			function(target, hitPos, dir)
+				handleHit(player, target, spell, hitPos, dir)
+			end,
+			function(beamOrigin, beamEnd)
+				if spellEffectEvent then
+					spellEffectEvent:FireAllClients("Beam", spell.id, beamOrigin, spell.color, character, beamEnd)
+				end
+			end
+		)
 	elseif spell.behavior == "Area" or spell.behavior == "DamageOverTime" then
-		local range = math.min(spell.maxRange or 35, 45)
+		local range = math.min(spell.maxRange or 35, 50)
 		local rayParams = RaycastParams.new()
 		rayParams.FilterType = Enum.RaycastFilterType.Exclude
 		rayParams.FilterDescendantsInstances = { character }
@@ -205,9 +225,19 @@ local function handleCastRequest(player: Player, spellId: unknown, direction: un
 				handleHit(player, target, spell, hitPos, dir)
 			end)
 		else
-			DamageOverTimeBehavior.execute(character, center, spell, function(target, hitPos, dir)
-				handleHit(player, target, spell, hitPos, dir)
-			end)
+			DamageOverTimeBehavior.execute(
+				character,
+				center,
+				spell,
+				function(target, hitPos, dir)
+					handleHit(player, target, spell, hitPos, dir)
+				end,
+				function(cloudPos, strikePos)
+					if spellEffectEvent then
+						spellEffectEvent:FireAllClients("Bolt", spell.id, cloudPos, spell.color, character, strikePos)
+					end
+				end
+			)
 		end
 	else
 		Logger.warn(SCOPE, string.format("Behavior desconhecido '%s' na magia '%s'.", tostring(spell.behavior), spell.id))

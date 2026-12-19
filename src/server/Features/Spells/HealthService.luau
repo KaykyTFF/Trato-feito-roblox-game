@@ -41,6 +41,19 @@ function HealthService.applyKnockback(target: Model, direction: Vector3, force: 
 	hrp.AssemblyLinearVelocity = flatDir.Unit * force
 end
 
+-- Levanta o alvo verticalmente (ex.: nuvem de Vapor).
+function HealthService.applyLift(target: Model, upwardVelocity: number)
+	if upwardVelocity <= 0 then
+		return
+	end
+	local hrp = target:FindFirstChild("HumanoidRootPart")
+	if not hrp or not hrp:IsA("BasePart") or hrp.Anchored then
+		return
+	end
+	local current = hrp.AssemblyLinearVelocity
+	hrp.AssemblyLinearVelocity = Vector3.new(current.X, math.max(current.Y, upwardVelocity), current.Z)
+end
+
 function HealthService.Init()
 	-- Pronto para hooks futuros (escudos, imunidade, abate).
 end

@@ -215,9 +215,7 @@ local function playHitVfx(position: Vector3, preset: SpellVfxPreset)
 		spawnParticleBurst(position, preset.secondaryColor, preset.particleCount, 6.0, 4.5, 0.38, 0.4)
 
 	elseif style == "LightningStrike" then
-		local skyStart = position + Vector3.new(0, 26, 0)
-		spawnLightningBolt(skyStart, position, preset.primaryColor, 7, 0.22, 0.32)
-		spawnLightningBolt(skyStart + Vector3.new(1.2, 0, -0.8), position, preset.secondaryColor, 6, 0.18, 0.18)
+		-- Impacto do feixe de Raio (sem raio extra do céu, pois agora é um feixe direto)
 		spawnRing(position, 0.8, preset.ringSize, preset.primaryColor, 0.24, false)
 		spawnParticleBurst(position, preset.secondaryColor, preset.particleCount, 4.8, 3.0, 0.3, 0.28)
 
@@ -254,21 +252,94 @@ local function playHitVfx(position: Vector3, preset: SpellVfxPreset)
 		spawnParticleBurst(position, preset.primaryColor, preset.particleCount, 9.0, 7.5, 0.52, 0.55)
 
 	elseif style == "StormTempest" then
-		for i = 1, 3 do
-			local angle = (i / 3) * math.pi * 2 + math.random()
-			local strikeOffset = Vector3.new(math.cos(angle) * 4.5, 0, math.sin(angle) * 4.5)
-			local strikePos = position + strikeOffset
-			spawnLightningBolt(strikePos + Vector3.new(0, 32, 0), strikePos, preset.secondaryColor, 8, 0.28, 0.38)
-		end
-		spawnRing(position, 2.0, preset.ringSize, preset.primaryColor, 0.5, false)
-		spawnRing(position + Vector3.new(0, 1.0, 0), 1.5, preset.ringSize * 0.78, preset.secondaryColor, 0.42, false)
-		spawnParticleBurst(position, preset.primaryColor, preset.particleCount, 8.5, 6.0, 0.42, 0.48)
+		-- Raio principal já vem do evento "Bolt" da nuvem; aqui fazemos o splash elétrico no chão
+		spawnRing(position, 1.5, preset.ringSize * 0.72, preset.primaryColor, 0.35, false)
+		spawnParticleBurst(position, preset.primaryColor, 10, 5.5, 4.0, 0.36, 0.35)
 	end
 
 	triggerCameraShake(position, preset.shakeIntensity, preset.shakeDuration)
 end
 
-local function handleSpellEffect(kind: string, spellId: string, position: Vector3, _color: Color3, casterModel: Model?)
+local function spawnEnergyBeam(startPos: Vector3, endPos: Vector3, preset: SpellVfxPreset, width: number, isPurplePlasma: boolean)
+	local dist = (endPos - startPos).Magnitude
+	if dist < 0.1 then
+		return
+	end
+	local mid = (startPos + endPos) * 0.5
+	local lookCF = CFrame.lookAt(mid, endPos) * CFrame.Angles(0, math.rad(90), 0)
+	local duration = isPurplePlasma and 0.48 or 0.24
+
+	-- Tubo externo brilhante (feixe principal)
+	local outer = makeVfxPart(
+		"EnergyBeamOuter",
+		Enum.PartType.Cylinder,
+		Vector3.new(dist, width, width),
+		mid,
+		preset.primaryColor,
+		Enum.Material.Neon,
+		isPurplePlasma and 0.18 or 0.28
+	)
+	outer.CFrame = lookCF
+	tweenAndDestroy(outer, TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		Size = Vector3.new(dist, width * 1.9, width * 1.9),
+		Transparency = 1,
+	})
+
+	-- Núcleo branco/secundário intenso
+	local coreWidth = width * 0.46
+	local core = makeVfxPart(
+		"EnergyBeamCore",
+		Enum.PartType.Cylinder,
+		Vector3.new(dist, coreWidth, coreWidth),
+		mid,
+		preset.secondaryColor,
+		Enum.Material.Neon,
+		0.05
+	)
+	core.CFrame = lookCF
+	tweenAndDestroy(core, TweenInfo.new(duration * 0.8, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		Size = Vector3.new(dist, 0.08, 0.08),
+		Transparency = 1,
+	})
+
+	-- Detalhes extras ao longo do feixe
+	if isPurplePlasma then
+		-- Anéis cruzando o feixe roxo de Plasma
+		local ringCount = math.clamp(math.floor(dist / 14), 2, 7)
+		for i = 1, ringCount do
+			local t = i / (ringCount + 1)
+			local ringPos = startPos:Lerp(endPos, t)
+			local ring = makeVfxPart(
+				"PlasmaBeamRing",
+				Enum.PartType.Cylinder,
+				Vector3.new(0.4, width * 1.1, width * 1.1),
+				ringPos,
+				preset.secondaryColor,
+				Enum.Material.Neon,
+				0.15
+			)
+			ring.CFrame = CFrame.lookAt(ringPos, endPos) * CFrame.Angles(0, math.rad(90), 0)
+			tweenAndDestroy(ring, TweenInfo.new(duration * 0.9, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+				Size = Vector3.new(0.15, width * 3.4, width * 3.4),
+				Transparency = 1,
+			})
+		end
+	else
+		-- Arcos elétricos acompanhando o feixe de Raio
+		spawnLightningBolt(startPos, endPos, preset.secondaryColor, 6, 0.18, 0.16)
+	end
+
+	triggerCameraShake(endPos, preset.shakeIntensity, preset.shakeDuration)
+end
+
+local function handleSpellEffect(
+	kind: string,
+	spellId: string,
+	position: Vector3,
+	_color: Color3,
+	casterModel: Model?,
+	endPos: Vector3?
+)
 	local preset = SpellVfxPresets[spellId]
 	if not preset then
 		return
@@ -278,6 +349,15 @@ local function handleSpellEffect(kind: string, spellId: string, position: Vector
 			SpellAnimationController.playCast(casterModel, spellId)
 		end
 		playCastVfx(position, preset)
+	elseif kind == "Beam" and endPos then
+		local isPlasma = spellId == "Plasma"
+		local width = isPlasma and 2.5 or (spellId == "LightningPlus" and 1.35 or 0.85)
+		spawnEnergyBeam(position, endPos, preset, width, isPlasma)
+	elseif kind == "Bolt" and endPos then
+		spawnLightningBolt(position, endPos, preset.secondaryColor, 7, 0.24, 0.34)
+		spawnRing(endPos, 1.0, 9.0, preset.primaryColor, 0.28, false)
+		spawnParticleBurst(endPos, preset.secondaryColor, 8, 3.8, 2.5, 0.32, 0.28)
+		triggerCameraShake(endPos, preset.shakeIntensity * 0.65, 0.16)
 	elseif kind == "Hit" then
 		playHitVfx(position, preset)
 	end
