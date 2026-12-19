@@ -100,7 +100,7 @@ local function handleHit(caster: Player, target: Model, spell: SpellDefinition, 
 	end
 
 	if spellEffectEvent then
-		spellEffectEvent:FireAllClients("Hit", spell.id, hitPos, spell.color)
+		spellEffectEvent:FireAllClients("Hit", spell.id, hitPos, spell.color, caster.Character)
 	end
 end
 
@@ -185,7 +185,7 @@ local function handleCastRequest(player: Player, spellId: unknown, direction: un
 	end
 
 	if spellEffectEvent then
-		spellEffectEvent:FireAllClients("Cast", spell.id, origin, spell.color)
+		spellEffectEvent:FireAllClients("Cast", spell.id, origin, spell.color, character)
 	end
 
 	if spell.behavior == "Projectile" then

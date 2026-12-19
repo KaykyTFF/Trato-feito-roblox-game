@@ -1,6 +1,8 @@
 --!strict
 
+local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
@@ -8,7 +10,12 @@ local Janitor = require(ReplicatedStorage.Shared.Modules.Janitor)
 local Logger = require(ReplicatedStorage.Shared.Modules.Logger)
 local Remotes = require(ReplicatedStorage.Shared.Remotes.Remotes)
 local SpellTypes = require(ReplicatedStorage.Shared.Types.SpellTypes)
+local SpellVfxPresets = require(ReplicatedStorage.Shared.Features.Spells.SpellVfxPresets)
 local Statuses = require(ReplicatedStorage.Shared.Config.Statuses)
+
+local SpellAnimationController = require(script.Parent.SpellAnimationController)
+
+type SpellVfxPreset = SpellVfxPresets.SpellVfxPreset
 
 local SCOPE = "SpellVfxController"
 
@@ -18,6 +25,12 @@ local SpellVfxController = {
 
 local janitor = Janitor.new()
 local statusHighlights: { [Model]: Highlight } = {}
+local statusAttachments: { [Model]: { [string]: Instance } } = {}
+
+-- Estado de micro-shake da câmera local
+local shakeTimeRemaining = 0
+local shakeIntensity = 0
+local shakeDurationTotal = 0.2
 
 local function getEffectsFolder(): Folder
 	local existing = Workspace:FindFirstChild("Effects")
@@ -30,40 +43,307 @@ local function getEffectsFolder(): Folder
 	return folder
 end
 
-local function spawnBurst(position: Vector3, color: Color3, startSize: number, endSize: number, duration: number)
-	local part = Instance.new("Part")
-	part.Name = "SpellVfxBurst"
-	part.Shape = Enum.PartType.Ball
-	part.Size = Vector3.new(startSize, startSize, startSize)
-	part.Position = position
-	part.Color = color
-	part.Material = Enum.Material.Neon
-	part.Transparency = 0.25
-	part.Anchored = true
-	part.CanCollide = false
-	part.CanQuery = false
-	part.CanTouch = false
-	part.CastShadow = false
-	part.Parent = getEffectsFolder()
+local function makeVfxPart(name: string, shape: Enum.PartType, size: Vector3, pos: Vector3, color: Color3, material: Enum.Material, transparency: number?): Part
+	local p = Instance.new("Part")
+	p.Name = name
+	p.Shape = shape
+	p.Size = size
+	p.Position = pos
+	p.Color = color
+	p.Material = material
+	p.Transparency = transparency or 0.15
+	p.Anchored = true
+	p.CanCollide = false
+	p.CanQuery = false
+	p.CanTouch = false
+	p.CastShadow = false
+	p.Parent = getEffectsFolder()
+	return p
+end
 
-	local tween = TweenService:Create(part, TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-		Size = Vector3.new(endSize, endSize, endSize),
-		Transparency = 1,
-	})
+local function tweenAndDestroy(inst: Instance, info: TweenInfo, props: { [string]: any })
+	local tween = TweenService:Create(inst, info, props)
 	tween:Play()
 	tween.Completed:Connect(function()
-		if part.Parent then
-			part:Destroy()
+		if inst.Parent then
+			inst:Destroy()
 		end
 	end)
 end
 
-local function handleSpellEffect(kind: string, _spellId: string, position: Vector3, color: Color3)
-	if kind == "Cast" then
-		spawnBurst(position, color, 1.0, 3.2, 0.22)
-	elseif kind == "Hit" then
-		spawnBurst(position, color, 1.4, 5.5, 0.3)
+local function triggerCameraShake(position: Vector3, intensity: number, duration: number)
+	local player = Players.LocalPlayer
+	local character = player.Character
+	local hrp = character and character:FindFirstChild("HumanoidRootPart")
+	if not hrp or not hrp:IsA("BasePart") then
+		return
 	end
+	local dist = (hrp.Position - position).Magnitude
+	local falloff = math.clamp(1 - (dist / 85), 0, 1)
+	local scaled = intensity * falloff
+	if scaled <= 0.02 then
+		return
+	end
+	if scaled >= shakeIntensity or shakeTimeRemaining <= 0 then
+		shakeIntensity = scaled
+		shakeDurationTotal = math.max(0.05, duration)
+		shakeTimeRemaining = shakeDurationTotal
+	end
+end
+
+local function spawnRing(center: Vector3, startDiameter: number, endDiameter: number, color: Color3, duration: number, vertical: boolean?)
+	local ring = makeVfxPart(
+		"SpellRingVfx",
+		Enum.PartType.Cylinder,
+		Vector3.new(0.22, startDiameter, startDiameter),
+		center,
+		color,
+		Enum.Material.Neon,
+		0.15
+	)
+	if vertical then
+		ring.CFrame = CFrame.new(center)
+	else
+		ring.CFrame = CFrame.new(center) * CFrame.Angles(0, 0, math.rad(90))
+	end
+	tweenAndDestroy(ring, TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		Size = Vector3.new(0.06, endDiameter, endDiameter),
+		Transparency = 1,
+	})
+end
+
+local function spawnParticleBurst(center: Vector3, color: Color3, count: number, spread: number, rise: number, size: number, duration: number)
+	for _ = 1, count do
+		local p = makeVfxPart(
+			"SpellSpark",
+			Enum.PartType.Ball,
+			Vector3.new(size, size, size),
+			center,
+			color,
+			Enum.Material.Neon,
+			0.1
+		)
+		local offset = Vector3.new(
+			(math.random() * 2 - 1) * spread,
+			math.random() * rise,
+			(math.random() * 2 - 1) * spread
+		)
+		tweenAndDestroy(p, TweenInfo.new(duration + math.random() * 0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Position = center + offset,
+			Size = Vector3.new(0.08, 0.08, 0.08),
+			Transparency = 1,
+		})
+	end
+end
+
+local function spawnLightningBolt(startPos: Vector3, endPos: Vector3, color: Color3, segments: number, duration: number, thickness: number)
+	local lastPos = startPos
+	for i = 1, segments do
+		local t = i / segments
+		local nextPos = startPos:Lerp(endPos, t)
+		if i < segments then
+			nextPos += Vector3.new(
+				(math.random() * 2 - 1) * 1.4,
+				(math.random() * 2 - 1) * 0.9,
+				(math.random() * 2 - 1) * 1.4
+			)
+		end
+		local dist = (nextPos - lastPos).Magnitude
+		if dist > 0.05 then
+			local seg = makeVfxPart(
+				"LightningSegment",
+				Enum.PartType.Block,
+				Vector3.new(thickness, thickness, dist),
+				(lastPos + nextPos) * 0.5,
+				color,
+				Enum.Material.Neon,
+				0.05
+			)
+			seg.CFrame = CFrame.lookAt((lastPos + nextPos) * 0.5, nextPos)
+			tweenAndDestroy(seg, TweenInfo.new(duration, Enum.EasingStyle.Linear), {
+				Transparency = 1,
+				Size = Vector3.new(thickness * 0.25, thickness * 0.25, dist),
+			})
+		end
+		lastPos = nextPos
+	end
+end
+
+local function playCastVfx(position: Vector3, preset: SpellVfxPreset)
+	-- Esfera de energia no ponto de conjuração
+	local orb = makeVfxPart(
+		"SpellCastOrb",
+		Enum.PartType.Ball,
+		Vector3.new(0.8, 0.8, 0.8),
+		position,
+		preset.primaryColor,
+		Enum.Material.Neon,
+		0.2
+	)
+	local endOrbSize = preset.hitStyle == "PlasmaNova" and 4.4 or 2.8
+	tweenAndDestroy(orb, TweenInfo.new(preset.castDuration * 0.75, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		Size = Vector3.new(endOrbSize, endOrbSize, endOrbSize),
+		Transparency = 1,
+	})
+
+	-- Anel de conjuração vertical (sigilo)
+	spawnRing(position, 0.8, preset.ringSize * 0.65, preset.secondaryColor, preset.castDuration * 0.8, true)
+
+	if preset.hitStyle == "PlasmaNova" then
+		spawnRing(position, 4.5, 0.8, preset.primaryColor, preset.castDuration * 0.85, true)
+	elseif preset.hitStyle == "StormTempest" then
+		spawnParticleBurst(position, preset.secondaryColor, 6, 2.5, 4.0, 0.35, 0.35)
+	end
+end
+
+local function playHitVfx(position: Vector3, preset: SpellVfxPreset)
+	local style = preset.hitStyle
+
+	if style == "FireBurst" then
+		local core = makeVfxPart("FireCore", Enum.PartType.Ball, Vector3.new(1.5, 1.5, 1.5), position, preset.secondaryColor, Enum.Material.Neon, 0.1)
+		tweenAndDestroy(core, TweenInfo.new(0.28, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Size = Vector3.new(preset.ringSize * 0.8, preset.ringSize * 0.8, preset.ringSize * 0.8),
+			Color = preset.primaryColor,
+			Transparency = 1,
+		})
+		spawnRing(position, 1.2, preset.ringSize, preset.primaryColor, 0.32, false)
+		spawnParticleBurst(position, preset.primaryColor, preset.particleCount, 5.2, 5.8, 0.45, 0.42)
+
+	elseif style == "WaterSplash" then
+		spawnRing(position, 1.0, preset.ringSize, preset.primaryColor, 0.38, false)
+		spawnRing(position + Vector3.new(0, 0.25, 0), 0.8, preset.ringSize * 0.72, preset.secondaryColor, 0.3, false)
+		spawnParticleBurst(position, preset.secondaryColor, preset.particleCount, 6.0, 4.5, 0.38, 0.4)
+
+	elseif style == "LightningStrike" then
+		local skyStart = position + Vector3.new(0, 26, 0)
+		spawnLightningBolt(skyStart, position, preset.primaryColor, 7, 0.22, 0.32)
+		spawnLightningBolt(skyStart + Vector3.new(1.2, 0, -0.8), position, preset.secondaryColor, 6, 0.18, 0.18)
+		spawnRing(position, 0.8, preset.ringSize, preset.primaryColor, 0.24, false)
+		spawnParticleBurst(position, preset.secondaryColor, preset.particleCount, 4.8, 3.0, 0.3, 0.28)
+
+	elseif style == "SteamCloud" then
+		for i = 1, 7 do
+			local angle = (i / 7) * math.pi * 2
+			local puffOffset = Vector3.new(math.cos(angle) * 3.5, math.random() * 1.4, math.sin(angle) * 3.5)
+			local puff = makeVfxPart(
+				"SteamPuff",
+				Enum.PartType.Ball,
+				Vector3.new(3.0, 2.2, 3.0),
+				position + puffOffset,
+				preset.primaryColor,
+				Enum.Material.SmoothPlastic,
+				0.48
+			)
+			tweenAndDestroy(puff, TweenInfo.new(0.85, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
+				Position = position + puffOffset + Vector3.new(0, 4.2, 0),
+				Size = Vector3.new(7.5, 5.2, 7.5),
+				Transparency = 1,
+			})
+		end
+		spawnRing(position, 2.0, preset.ringSize, preset.secondaryColor, 0.6, false)
+
+	elseif style == "PlasmaNova" then
+		local nova = makeVfxPart("PlasmaNova", Enum.PartType.Ball, Vector3.new(2.0, 2.0, 2.0), position, preset.secondaryColor, Enum.Material.Neon, 0.05)
+		tweenAndDestroy(nova, TweenInfo.new(0.42, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out), {
+			Size = Vector3.new(preset.ringSize * 0.9, preset.ringSize * 0.9, preset.ringSize * 0.9),
+			Color = preset.primaryColor,
+			Transparency = 1,
+		})
+		spawnRing(position, 1.5, preset.ringSize * 1.15, preset.primaryColor, 0.4, false)
+		spawnRing(position, 1.2, preset.ringSize * 0.9, preset.secondaryColor, 0.34, true)
+		spawnParticleBurst(position, preset.primaryColor, preset.particleCount, 9.0, 7.5, 0.52, 0.55)
+
+	elseif style == "StormTempest" then
+		for i = 1, 3 do
+			local angle = (i / 3) * math.pi * 2 + math.random()
+			local strikeOffset = Vector3.new(math.cos(angle) * 4.5, 0, math.sin(angle) * 4.5)
+			local strikePos = position + strikeOffset
+			spawnLightningBolt(strikePos + Vector3.new(0, 32, 0), strikePos, preset.secondaryColor, 8, 0.28, 0.38)
+		end
+		spawnRing(position, 2.0, preset.ringSize, preset.primaryColor, 0.5, false)
+		spawnRing(position + Vector3.new(0, 1.0, 0), 1.5, preset.ringSize * 0.78, preset.secondaryColor, 0.42, false)
+		spawnParticleBurst(position, preset.primaryColor, preset.particleCount, 8.5, 6.0, 0.42, 0.48)
+	end
+
+	triggerCameraShake(position, preset.shakeIntensity, preset.shakeDuration)
+end
+
+local function handleSpellEffect(kind: string, spellId: string, position: Vector3, _color: Color3, casterModel: Model?)
+	local preset = SpellVfxPresets[spellId]
+	if not preset then
+		return
+	end
+	if kind == "Cast" then
+		if casterModel then
+			SpellAnimationController.playCast(casterModel, spellId)
+		end
+		playCastVfx(position, preset)
+	elseif kind == "Hit" then
+		playHitVfx(position, preset)
+	end
+end
+
+local function clearStatusVisual(model: Model, statusId: string)
+	local map = statusAttachments[model]
+	if map and map[statusId] then
+		map[statusId]:Destroy()
+		map[statusId] = nil
+	end
+end
+
+local function ensureStatusEmitter(model: Model, statusId: SpellTypes.StatusId, color: Color3)
+	clearStatusVisual(model, statusId)
+	local anchor = model:FindFirstChild("HumanoidRootPart") or model:FindFirstChild("UpperTorso") or model.PrimaryPart
+	if not anchor or not anchor:IsA("BasePart") then
+		return
+	end
+
+	local att = Instance.new("Attachment")
+	att.Name = "StatusVfx_" .. statusId
+	if statusId == "Stunned" then
+		att.Position = Vector3.new(0, 3.2, 0)
+	end
+	att.Parent = anchor
+
+	local emitter = Instance.new("ParticleEmitter")
+	emitter.Color = ColorSequence.new(color)
+	emitter.LightEmission = statusId == "Burning" and 0.9 or (statusId == "Stunned" and 1.0 or 0.35)
+	emitter.Parent = att
+
+	if statusId == "Burning" then
+		emitter.Rate = 18
+		emitter.Lifetime = NumberRange.new(0.4, 0.75)
+		emitter.Speed = NumberRange.new(2.5, 5.0)
+		emitter.SpreadAngle = Vector2.new(35, 35)
+		emitter.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.55), NumberSequenceKeypoint.new(1, 0.05) })
+	elseif statusId == "Wet" then
+		emitter.Rate = 14
+		emitter.Lifetime = NumberRange.new(0.45, 0.8)
+		emitter.Speed = NumberRange.new(0.5, 1.8)
+		emitter.Acceleration = Vector3.new(0, -18, 0)
+		emitter.SpreadAngle = Vector2.new(60, 60)
+		emitter.Size = NumberSequence.new(0.28)
+	elseif statusId == "Stunned" then
+		emitter.Rate = 16
+		emitter.Lifetime = NumberRange.new(0.3, 0.5)
+		emitter.Speed = NumberRange.new(2.0, 3.5)
+		emitter.SpreadAngle = Vector2.new(180, 20)
+		emitter.Size = NumberSequence.new(0.32)
+	else
+		-- Obscured (Vapor)
+		emitter.Rate = 12
+		emitter.Lifetime = NumberRange.new(0.7, 1.1)
+		emitter.Speed = NumberRange.new(1.0, 2.2)
+		emitter.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.5), NumberSequenceKeypoint.new(1, 1) })
+		emitter.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1.2), NumberSequenceKeypoint.new(1, 2.6) })
+	end
+
+	local map = statusAttachments[model]
+	if not map then
+		map = {}
+		statusAttachments[model] = map
+	end
+	map[statusId] = att
 end
 
 local function handleStatusChanged(model: Model, statusId: SpellTypes.StatusId, stacks: number, _duration: number)
@@ -71,10 +351,14 @@ local function handleStatusChanged(model: Model, statusId: SpellTypes.StatusId, 
 		return
 	end
 	if stacks <= 0 then
-		local existing = statusHighlights[model]
-		if existing then
-			existing:Destroy()
-			statusHighlights[model] = nil
+		clearStatusVisual(model, statusId)
+		local map = statusAttachments[model]
+		if not map or next(map) == nil then
+			local existing = statusHighlights[model]
+			if existing then
+				existing:Destroy()
+				statusHighlights[model] = nil
+			end
 		end
 		return
 	end
@@ -95,6 +379,8 @@ local function handleStatusChanged(model: Model, statusId: SpellTypes.StatusId, 
 	end
 	hl.FillColor = def.color
 	hl.OutlineColor = def.color
+
+	ensureStatusEmitter(model, statusId, def.color)
 end
 
 function SpellVfxController.Init()
@@ -106,7 +392,26 @@ function SpellVfxController.Init()
 end
 
 function SpellVfxController.Start()
-	Logger.info(SCOPE, "SpellVfxController iniciado.")
+	janitor:add(RunService.RenderStepped:Connect(function(dt)
+		if shakeTimeRemaining <= 0 then
+			return
+		end
+		shakeTimeRemaining = math.max(0, shakeTimeRemaining - dt)
+		local camera = Workspace.CurrentCamera
+		if not camera then
+			return
+		end
+		local ratio = shakeTimeRemaining / shakeDurationTotal
+		local mag = shakeIntensity * ratio
+		local offset = Vector3.new(
+			(math.random() * 2 - 1) * mag,
+			(math.random() * 2 - 1) * mag,
+			0
+		)
+		camera.CFrame = camera.CFrame * CFrame.new(offset)
+	end))
+
+	Logger.info(SCOPE, "SpellVfxController iniciado com VFX e status únicos por magia.")
 end
 
 return SpellVfxController
