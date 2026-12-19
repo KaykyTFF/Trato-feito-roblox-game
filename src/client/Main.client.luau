@@ -12,6 +12,7 @@ local modules: { ModuleScript } = {
 	clientRoot.Features.Fishing.FishingController,
 	clientRoot.Features.Fishing.FishingMinigameController,
 	clientRoot.Features.Fishing.FishingHudController,
+	clientRoot.Features.Fishing.FishingInventoryHudController,
 }
 
 Loader.startAll(modules)
