@@ -1,0 +1,18 @@
+# Roblox Studio local files
+*.rbxl
+*.rbxlx
+*.rbxl.lock
+*.rbxlx.lock
+
+# Tooling / OS
+.DS_Store
+Thumbs.db
+sourcemap.json
+*.log
+
+# Node / Packages (if added later)
+Packages/
+ServerPackages/
+DevPackages/
+wally.lock
+node_modules/

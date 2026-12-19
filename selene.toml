@@ -1,0 +1,6 @@
+std = "roblox"
+
+[rules]
+unused_variable = "warn"
+shadowing = "warn"
+global_usage = "allow"
