@@ -43,6 +43,11 @@ local Negotiation = {
 	DAILY_GOAL_PER_DAY = 90,
 	DEALS_PER_DAY_BASE = 5,
 
+	-- Fila natural de clientes na loja
+	CUSTOMER_ARRIVAL_INTERVAL_MIN = 6,
+	CUSTOMER_ARRIVAL_INTERVAL_MAX = 11,
+	NEXT_CUSTOMER_DELAY_SECONDS = 1.2,
+
 	-- Reputação
 	REP_GAIN_FAIR_DEAL = 6,
 	REP_GAIN_SALE = 4,

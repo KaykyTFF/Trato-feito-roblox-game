@@ -291,6 +291,15 @@ function NegotiationService.Init()
 		DayCycleService.recordSale(player, earned, fine)
 	end)
 
+	NpcQueueService.setNegotiationHooks(
+		function(player: Player): boolean
+			return activeByUserId[player.UserId] ~= nil
+		end,
+		function(player: Player)
+			NegotiationService.startNextCustomer(player)
+		end
+	)
+
 	janitor:add(nextEvent.OnServerEvent:Connect(function(player)
 		if not Validation.checkRateLimit(player, "PawnNext", 4, 1) then return end
 		NegotiationService.startNextCustomer(player)

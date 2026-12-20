@@ -6,6 +6,9 @@ local Workspace = game:GetService("Workspace")
 
 local Janitor = require(ReplicatedStorage.Shared.Modules.Janitor)
 local Logger = require(ReplicatedStorage.Shared.Modules.Logger)
+local NegotiationConfig = require(ReplicatedStorage.Shared.Config.Negotiation)
+local PawnDataService = require(script.Parent.PawnDataService)
+local Progression = require(ReplicatedStorage.Shared.Config.Progression)
 
 type Pedestrian = {
 	name: string,
@@ -13,7 +16,7 @@ type Pedestrian = {
 	humanoid: Humanoid,
 	hrp: BasePart,
 	sidewalkZ: number,
-	direction: number, -- +1 = East (+X), -1 = West (-X)
+	direction: number,
 	busy: boolean,
 }
 
@@ -39,7 +42,7 @@ local PANTS_COLORS = {
 	Color3.fromRGB(38, 42, 50),
 }
 
-local PEDESTRIAN_COUNT = 5
+local PEDESTRIAN_COUNT = 6
 local SIDEWALK_MIN_X = -88
 local SIDEWALK_MAX_X = 88
 local SIDEWALK_NORTH_Z = -15
@@ -55,8 +58,20 @@ local NpcQueueService = {
 
 local janitor = Janitor.new()
 local pedestrians: { Pedestrian } = {}
+local queueByUserId: { [number]: { Pedestrian } } = {}
 local activeCustomerByUserId: { [number]: Pedestrian } = {}
 local npcsFolder: Folder? = nil
+local onCustomerReadyCallback: ((player: Player) -> ())? = nil
+local isNegotiatingCallback: ((player: Player) -> boolean)? = nil
+
+-- Permite que NegotiationService conecte início automático sem dependência circular.
+function NpcQueueService.setNegotiationHooks(
+	isNegotiating: (player: Player) -> boolean,
+	onReady: (player: Player) -> ()
+)
+	isNegotiatingCallback = isNegotiating
+	onCustomerReadyCallback = onReady
+end
 
 local function getNpcsFolder(): Folder
 	if npcsFolder and npcsFolder.Parent then
@@ -88,6 +103,45 @@ local function getMainShopCounterPos(): Vector3
 	return Vector3.new(0, 2.5, -33.5)
 end
 
+local function getMaxQueueSize(player: Player): number
+	local data = PawnDataService.getData(player)
+	local size = Progression.BASE_QUEUE_SIZE
+	if not data then
+		return size
+	end
+	for upgradeId, owned in pairs(data.unlockedUpgrades) do
+		local def = Progression.UPGRADES[upgradeId]
+		if owned and def then
+			size += def.queueSizeBonus
+		end
+	end
+	return size
+end
+
+-- Calcula a posição física de cada vaga da fila (1 = balcão, 2+ = atrás até a calçada).
+local function getQueueSlotPosition(slotIndex: number): Vector3
+	local counterPos = getMainShopCounterPos()
+	if slotIndex == 1 then
+		return Vector3.new(counterPos.X, PEDESTRIAN_Y, counterPos.Z + 3.6)
+	elseif slotIndex == 2 then
+		return Vector3.new(counterPos.X, PEDESTRIAN_Y, counterPos.Z + 7.4)
+	elseif slotIndex == 3 then
+		return Vector3.new(counterPos.X, PEDESTRIAN_Y, counterPos.Z + 11.2)
+	else
+		local extra = slotIndex - 3
+		return Vector3.new(counterPos.X + extra * 3.4, PEDESTRIAN_Y, SIDEWALK_NORTH_Z)
+	end
+end
+
+local function getQueue(userId: number): { Pedestrian }
+	local q = queueByUserId[userId]
+	if not q then
+		q = {}
+		queueByUserId[userId] = q
+	end
+	return q
+end
+
 local function buildRandomDescription(): HumanoidDescription
 	local desc = Instance.new("HumanoidDescription")
 	local skin = SKIN_COLORS[math.random(1, #SKIN_COLORS)]
@@ -110,7 +164,6 @@ local function setNpcWalkable(model: Model)
 	end
 end
 
--- Anexa animação padrão R15 de caminhada e idle ao NPC, controlada por Humanoid.Running.
 local function attachWalkAnimation(humanoid: Humanoid)
 	local animator = humanoid:FindFirstChildOfClass("Animator")
 	if not animator then
@@ -145,20 +198,12 @@ local function attachWalkAnimation(humanoid: Humanoid)
 
 	humanoid.Running:Connect(function(speed: number)
 		if speed > 0.5 then
-			if idleTrack.IsPlaying then
-				idleTrack:Stop(0.18)
-			end
-			if not walkTrack.IsPlaying then
-				walkTrack:Play(0.18)
-			end
+			if idleTrack.IsPlaying then idleTrack:Stop(0.18) end
+			if not walkTrack.IsPlaying then walkTrack:Play(0.18) end
 			walkTrack:AdjustSpeed(math.clamp(speed / WALK_SPEED, 0.5, 1.8))
 		else
-			if walkTrack.IsPlaying then
-				walkTrack:Stop(0.18)
-			end
-			if not idleTrack.IsPlaying then
-				idleTrack:Play(0.18)
-			end
+			if walkTrack.IsPlaying then walkTrack:Stop(0.18) end
+			if not idleTrack.IsPlaying then idleTrack:Play(0.18) end
 		end
 	end)
 end
@@ -173,7 +218,6 @@ local function spawnPedestrian(startX: number?, sidewalkZ: number?): Pedestrian?
 		return Players:CreateHumanoidModelFromDescription(buildRandomDescription(), Enum.HumanoidRigType.R15)
 	end)
 	if not ok or not model then
-		Logger.warn(SCOPE, "Falha ao criar pedestre via HumanoidDescription.")
 		return nil
 	end
 
@@ -213,11 +257,142 @@ local function walkToAndWait(ped: Pedestrian, targetPos: Vector3, timeoutSeconds
 	local deadline = os.clock() + timeoutSeconds
 	while os.clock() < deadline and ped.model.Parent and ped.hrp.Parent do
 		local dist = (Vector3.new(ped.hrp.Position.X, 0, ped.hrp.Position.Z) - Vector3.new(targetPos.X, 0, targetPos.Z)).Magnitude
-		if dist <= 2.4 then
+		if dist <= 2.2 then
 			break
 		end
 		task.wait(0.15)
 	end
+end
+
+local function repositionQueue(userId: number)
+	local queue = getQueue(userId)
+	local counterPos = getMainShopCounterPos()
+	for idx, ped in ipairs(queue) do
+		if ped.model.Parent and ped.hrp.Parent then
+			local slotPos = getQueueSlotPosition(idx + (activeCustomerByUserId[userId] and 1 or 0))
+			task.spawn(function()
+				walkToAndWait(ped, slotPos, 8)
+				if ped.model.Parent and ped.hrp.Parent then
+					ped.hrp.CFrame = CFrame.lookAt(ped.hrp.Position, Vector3.new(counterPos.X, ped.hrp.Position.Y, counterPos.Z))
+				end
+			end)
+		end
+	end
+end
+
+local function pickClosestAvailablePedestrian(doorPos: Vector3): Pedestrian?
+	local best: Pedestrian? = nil
+	local bestDist = math.huge
+	for _, ped in ipairs(pedestrians) do
+		if not ped.busy and ped.model.Parent and ped.hrp.Parent then
+			local d = (ped.hrp.Position - doorPos).Magnitude
+			if d < bestDist then
+				best = ped
+				bestDist = d
+			end
+		end
+	end
+	return best
+end
+
+function NpcQueueService.getQueueLength(player: Player): number
+	return #getQueue(player.UserId)
+end
+
+-- Adiciona um pedestre da calçada no final da fila física da loja.
+function NpcQueueService.enqueueCustomer(player: Player): boolean
+	local queue = getQueue(player.UserId)
+	local maxSize = getMaxQueueSize(player)
+	local occupied = #queue + (activeCustomerByUserId[player.UserId] and 1 or 0)
+	if occupied >= maxSize then
+		return false
+	end
+
+	local counterPos = getMainShopCounterPos()
+	local doorPos = Vector3.new(counterPos.X, PEDESTRIAN_Y, SIDEWALK_NORTH_Z)
+	local ped = pickClosestAvailablePedestrian(doorPos)
+	if not ped then
+		return false
+	end
+
+	ped.busy = true
+	ped.model.Name = "Queued_" .. ped.name
+	table.insert(queue, ped)
+	local targetSlot = #queue + (activeCustomerByUserId[player.UserId] and 1 or 0)
+	local targetPos = getQueueSlotPosition(targetSlot)
+
+	task.spawn(function()
+		walkToAndWait(ped, doorPos, 8)
+		if not ped.busy then return end
+		walkToAndWait(ped, targetPos, 6)
+		if ped.model.Parent and ped.hrp.Parent then
+			ped.hrp.CFrame = CFrame.lookAt(ped.hrp.Position, Vector3.new(counterPos.X, ped.hrp.Position.Y, counterPos.Z))
+		end
+	end)
+
+	Logger.info(SCOPE, string.format("%s entrou na fila (%d/%d).", ped.name, occupied + 1, maxSize))
+	return true
+end
+
+-- Promove o primeiro da fila (ou chama o pedestre mais próximo) até o balcão.
+function NpcQueueService.spawnNpcForPlayer(player: Player): (string, Model?)
+	NpcQueueService.dismissNpcForPlayer(player)
+
+	local queue = getQueue(player.UserId)
+	local counterPos = getMainShopCounterPos()
+	local doorPos = Vector3.new(counterPos.X, PEDESTRIAN_Y, SIDEWALK_NORTH_Z)
+	local stopAtCounter = getQueueSlotPosition(1)
+
+	local ped: Pedestrian? = table.remove(queue, 1)
+	if not ped then
+		ped = pickClosestAvailablePedestrian(doorPos)
+		if not ped then
+			ped = spawnPedestrian(doorPos.X + (math.random() < 0.5 and -18 or 18), SIDEWALK_NORTH_Z)
+		end
+	end
+	if not ped then
+		return FIRST_NAMES[math.random(1, #FIRST_NAMES)], nil
+	end
+
+	ped.busy = true
+	ped.model.Name = "Customer_" .. ped.name
+	activeCustomerByUserId[player.UserId] = ped
+
+	-- Faz os demais da fila avançarem 1 passo
+	repositionQueue(player.UserId)
+
+	task.spawn(function()
+		walkToAndWait(ped, doorPos, 6)
+		if activeCustomerByUserId[player.UserId] ~= ped then return end
+		walkToAndWait(ped, stopAtCounter, 6)
+		if ped.model.Parent and ped.hrp.Parent then
+			ped.hrp.CFrame = CFrame.lookAt(ped.hrp.Position, Vector3.new(counterPos.X, ped.hrp.Position.Y, counterPos.Z))
+		end
+	end)
+
+	return ped.name, ped.model
+end
+
+-- Cliente atual sai andando para a calçada e a fila avança.
+function NpcQueueService.dismissNpcForPlayer(player: Player)
+	local ped = activeCustomerByUserId[player.UserId]
+	if not ped then
+		return
+	end
+	activeCustomerByUserId[player.UserId] = nil
+
+	local counterPos = getMainShopCounterPos()
+	local doorPos = Vector3.new(counterPos.X, PEDESTRIAN_Y, SIDEWALK_NORTH_Z)
+
+	task.spawn(function()
+		ped.model.Name = "Pedestrian_" .. ped.name
+		walkToAndWait(ped, doorPos, 6)
+		ped.sidewalkZ = SIDEWALK_NORTH_Z
+		ped.direction = math.random() < 0.5 and 1 or -1
+		ped.busy = false
+	end)
+
+	repositionQueue(player.UserId)
 end
 
 local function patrolLoop()
@@ -239,92 +414,52 @@ local function patrolLoop()
 	end
 end
 
-local function pickClosestAvailablePedestrian(doorPos: Vector3): Pedestrian?
-	local best: Pedestrian? = nil
-	local bestDist = math.huge
-	for _, ped in ipairs(pedestrians) do
-		if not ped.busy and ped.model.Parent and ped.hrp.Parent then
-			local d = (ped.hrp.Position - doorPos).Magnitude
-			if d < bestDist then
-				best = ped
-				bestDist = d
+-- Roteiro natural: de tempos em tempos um pedestre entra na fila e, se NÃO houver negociação ativa, vai direto fazer oferta.
+local function naturalArrivalLoop()
+	while true do
+		local waitSec = NegotiationConfig.CUSTOMER_ARRIVAL_INTERVAL_MIN
+			+ math.random() * (NegotiationConfig.CUSTOMER_ARRIVAL_INTERVAL_MAX - NegotiationConfig.CUSTOMER_ARRIVAL_INTERVAL_MIN)
+		task.wait(waitSec)
+
+		for _, player in ipairs(Players:GetPlayers()) do
+			NpcQueueService.enqueueCustomer(player)
+		end
+	end
+end
+
+local function autoServeLoop()
+	while true do
+		task.wait(NegotiationConfig.NEXT_CUSTOMER_DELAY_SECONDS)
+		if isNegotiatingCallback and onCustomerReadyCallback then
+			for _, player in ipairs(Players:GetPlayers()) do
+				if not isNegotiatingCallback(player) and #getQueue(player.UserId) > 0 then
+					onCustomerReadyCallback(player)
+				end
 			end
 		end
 	end
-	return best
-end
-
--- Faz um pedestre sair da calçada, entrar pela porta da loja e ir até o balcão.
-function NpcQueueService.spawnNpcForPlayer(player: Player): (string, Model?)
-	NpcQueueService.dismissNpcForPlayer(player)
-
-	local counterPos = getMainShopCounterPos()
-	local doorPos = Vector3.new(counterPos.X, PEDESTRIAN_Y, SIDEWALK_NORTH_Z)
-	local insidePos = Vector3.new(counterPos.X, PEDESTRIAN_Y, counterPos.Z + 8.5)
-	local stopAtCounter = Vector3.new(counterPos.X, PEDESTRIAN_Y, counterPos.Z + 3.6)
-
-	local ped = pickClosestAvailablePedestrian(doorPos)
-	if not ped then
-		ped = spawnPedestrian(doorPos.X + (math.random() < 0.5 and -18 or 18), SIDEWALK_NORTH_Z)
-	end
-	if not ped then
-		return FIRST_NAMES[math.random(1, #FIRST_NAMES)], nil
-	end
-
-	ped.busy = true
-	ped.model.Name = "Customer_" .. ped.name
-	activeCustomerByUserId[player.UserId] = ped
-
-	task.spawn(function()
-		walkToAndWait(ped, doorPos, 8)
-		if activeCustomerByUserId[player.UserId] ~= ped then return end
-		walkToAndWait(ped, insidePos, 5)
-		if activeCustomerByUserId[player.UserId] ~= ped then return end
-		walkToAndWait(ped, stopAtCounter, 5)
-		if ped.model.Parent and ped.hrp.Parent then
-			-- Fica virado de frente para o balcão (-Z)
-			ped.hrp.CFrame = CFrame.lookAt(ped.hrp.Position, Vector3.new(counterPos.X, ped.hrp.Position.Y, counterPos.Z))
-		end
-	end)
-
-	return ped.name, ped.model
-end
-
--- Ao encerrar a negociação, o cliente sai andando da loja de volta para a calçada.
-function NpcQueueService.dismissNpcForPlayer(player: Player)
-	local ped = activeCustomerByUserId[player.UserId]
-	if not ped then
-		return
-	end
-	activeCustomerByUserId[player.UserId] = nil
-
-	local counterPos = getMainShopCounterPos()
-	local doorPos = Vector3.new(counterPos.X, PEDESTRIAN_Y, SIDEWALK_NORTH_Z)
-
-	task.spawn(function()
-		ped.model.Name = "Pedestrian_" .. ped.name
-		walkToAndWait(ped, doorPos, 6)
-		ped.sidewalkZ = SIDEWALK_NORTH_Z
-		ped.direction = math.random() < 0.5 and 1 or -1
-		ped.busy = false
-	end)
 end
 
 function NpcQueueService.Init()
 	janitor:add(Players.PlayerRemoving:Connect(function(player)
 		NpcQueueService.dismissNpcForPlayer(player)
+		for _, ped in ipairs(getQueue(player.UserId)) do
+			ped.busy = false
+		end
+		queueByUserId[player.UserId] = nil
 	end))
 end
 
 function NpcQueueService.Start()
-	-- Popula as calçadas logo ao iniciar o servidor
 	for i = 1, PEDESTRIAN_COUNT do
 		local z = (i % 2 == 0) and SIDEWALK_NORTH_Z or SIDEWALK_SOUTH_Z
-		local startX = -45 + (i - 1) * 22
+		local startX = -50 + (i - 1) * 20
 		spawnPedestrian(startX, z)
 	end
 	task.spawn(patrolLoop)
-	Logger.info(SCOPE, string.format("NpcQueueService iniciado com %d pedestres andando nas calçadas.", #pedestrians))
+	task.spawn(naturalArrivalLoop)
+	task.spawn(autoServeLoop)
+	Logger.info(SCOPE, string.format("NpcQueueService iniciado com %d pedestres + fila natural ativa.", #pedestrians))
 end
 
 return NpcQueueService
