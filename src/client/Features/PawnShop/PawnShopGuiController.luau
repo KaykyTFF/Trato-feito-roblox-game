@@ -33,13 +33,13 @@ local function checkBehindCounter(): boolean
 	local character = player.Character
 	local hrp = character and character:FindFirstChild("HumanoidRootPart")
 	local map = workspace:FindFirstChild("Map")
-	local shop = map and map:FindFirstChild("PlayerPawnShop")
-	if not hrp or not hrp:IsA("BasePart") or not shop then
-		return true
+	if not hrp or not hrp:IsA("BasePart") or not map then
+		return false
 	end
 
-	-- Fonte principal (editável no Studio): ShopZones.PlayerZone.HitboxVolume
-	local shopZones = shop:FindFirstChild("ShopZones")
+	-- Busca ShopZones tanto dentro de PlayerPawnShop quanto direto em Workspace.Map (funciona agrupado ou desagrupado).
+	local shop = map:FindFirstChild("PlayerPawnShop")
+	local shopZones = (shop and shop:FindFirstChild("ShopZones")) or map:FindFirstChild("ShopZones")
 	local playerZone = shopZones and shopZones:FindFirstChild("PlayerZone")
 	local hitbox = playerZone and playerZone:FindFirstChild("HitboxVolume")
 	if hitbox and hitbox:IsA("BasePart") then
@@ -51,9 +51,9 @@ local function checkBehindCounter(): boolean
 	end
 
 	-- Fallback caso a zona seja removida
-	local counter = shop:FindFirstChild("Counter")
+	local counter = (shop and shop:FindFirstChild("Counter")) or map:FindFirstChild("Counter")
 	if not counter or not counter:IsA("BasePart") then
-		return true
+		return false
 	end
 
 	local localPos = counter.CFrame:PointToObjectSpace(hrp.Position)

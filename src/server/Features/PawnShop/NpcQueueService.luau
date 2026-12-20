@@ -96,7 +96,7 @@ end
 local function getMainShopCounterPos(): Vector3
 	local map = Workspace:FindFirstChild("Map")
 	local mainShop = map and map:FindFirstChild("PlayerPawnShop")
-	local mainCounter = mainShop and mainShop:FindFirstChild("Counter")
+	local mainCounter = (mainShop and mainShop:FindFirstChild("Counter")) or (map and map:FindFirstChild("Counter"))
 	if mainCounter and mainCounter:IsA("BasePart") then
 		return mainCounter.Position
 	end
@@ -122,7 +122,7 @@ end
 local function getQueueSlotPosition(slotIndex: number): Vector3
 	local map = Workspace:FindFirstChild("Map")
 	local shop = map and map:FindFirstChild("PlayerPawnShop")
-	local shopZones = shop and shop:FindFirstChild("ShopZones")
+	local shopZones = (shop and shop:FindFirstChild("ShopZones")) or (map and map:FindFirstChild("ShopZones"))
 	local npcZone = shopZones and shopZones:FindFirstChild("NpcZone")
 	local npcHitbox = npcZone and npcZone:FindFirstChild("HitboxVolume")
 
