@@ -46,6 +46,8 @@ local SIDEWALK_NORTH_Z = -15
 local SIDEWALK_SOUTH_Z = 15
 local PEDESTRIAN_Y = 3.6
 local WALK_SPEED = 10
+local DEFAULT_R15_IDLE_ANIM_ID = "rbxassetid://507766666"
+local DEFAULT_R15_WALK_ANIM_ID = "rbxassetid://507777826"
 
 local NpcQueueService = {
 	Name = "NpcQueueService",
@@ -108,6 +110,59 @@ local function setNpcWalkable(model: Model)
 	end
 end
 
+-- Anexa animação padrão R15 de caminhada e idle ao NPC, controlada por Humanoid.Running.
+local function attachWalkAnimation(humanoid: Humanoid)
+	local animator = humanoid:FindFirstChildOfClass("Animator")
+	if not animator then
+		animator = Instance.new("Animator")
+		animator.Parent = humanoid
+	end
+
+	local idleAnim = Instance.new("Animation")
+	idleAnim.Name = "DefaultIdle"
+	idleAnim.AnimationId = DEFAULT_R15_IDLE_ANIM_ID
+	idleAnim.Parent = humanoid
+
+	local walkAnim = Instance.new("Animation")
+	walkAnim.Name = "DefaultWalk"
+	walkAnim.AnimationId = DEFAULT_R15_WALK_ANIM_ID
+	walkAnim.Parent = humanoid
+
+	local okIdle, idleTrack = pcall(function()
+		return animator:LoadAnimation(idleAnim)
+	end)
+	local okWalk, walkTrack = pcall(function()
+		return animator:LoadAnimation(walkAnim)
+	end)
+	if not okIdle or not okWalk or not idleTrack or not walkTrack then
+		Logger.warn(SCOPE, "Não foi possível carregar animações padrão R15 para NPC.")
+		return
+	end
+
+	idleTrack.Looped = true
+	walkTrack.Looped = true
+	idleTrack:Play()
+
+	humanoid.Running:Connect(function(speed: number)
+		if speed > 0.5 then
+			if idleTrack.IsPlaying then
+				idleTrack:Stop(0.18)
+			end
+			if not walkTrack.IsPlaying then
+				walkTrack:Play(0.18)
+			end
+			walkTrack:AdjustSpeed(math.clamp(speed / WALK_SPEED, 0.5, 1.8))
+		else
+			if walkTrack.IsPlaying then
+				walkTrack:Stop(0.18)
+			end
+			if not idleTrack.IsPlaying then
+				idleTrack:Play(0.18)
+			end
+		end
+	end)
+end
+
 local function spawnPedestrian(startX: number?, sidewalkZ: number?): Pedestrian?
 	local npcName = FIRST_NAMES[math.random(1, #FIRST_NAMES)]
 	local z = sidewalkZ or (math.random() < 0.5 and SIDEWALK_NORTH_Z or SIDEWALK_SOUTH_Z)
@@ -135,6 +190,7 @@ local function spawnPedestrian(startX: number?, sidewalkZ: number?): Pedestrian?
 	setNpcWalkable(model)
 	model:PivotTo(CFrame.new(x, PEDESTRIAN_Y, z))
 	model.Parent = getNpcsFolder()
+	attachWalkAnimation(humanoid)
 
 	local ped: Pedestrian = {
 		name = npcName,
