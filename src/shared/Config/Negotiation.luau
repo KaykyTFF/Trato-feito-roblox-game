@@ -42,7 +42,8 @@ local Negotiation = {
 	FIRST_ZONE_RENT_FREE = true,      -- Subúrbio não cobra aluguel
 
 	-- Queda de tolerância por tempo de espera após NPC chegar ao balcão
-	PATIENCE_DECAY_PER_SECOND = 1.6,  -- ~45-60s antes de perder a paciência se ignorado
+	PATIENCE_GRACE_PERIOD_SECONDS = 30, -- carência fora da zona antes da paciência começar a cair
+	PATIENCE_DECAY_PER_SECOND = 1.6,    -- ~45-60s após a carência antes de ir embora
 	PATIENCE_UPDATE_INTERVAL_SECONDS = 1.0,
 
 	-- Ciclo de dias e economia

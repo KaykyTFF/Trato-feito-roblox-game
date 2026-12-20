@@ -40,6 +40,7 @@ type ActiveNegotiation = {
 	expertUsed: boolean,
 	expertReport: ExpertReport?,
 	hasArrived: boolean,
+	awaySeconds: number,
 	lastDialogue: string,
 }
 
@@ -146,6 +147,7 @@ function NegotiationService.startNextCustomer(player: Player)
 		expertUsed = false,
 		expertReport = nil,
 		hasArrived = false,
+		awaySeconds = 0,
 		lastDialogue = pickLine(personality.dialogues.greeting),
 	}
 
@@ -379,15 +381,22 @@ function NegotiationService.Start()
 				if neg.hasArrived then
 					local player = Players:GetPlayerByUserId(userId)
 					if player then
-						if not isPlayerInNegotiationZone(player) then
-							neg.tolerance = math.max(0, neg.tolerance - decayPerTick)
-							if neg.tolerance <= 0 then
-								PawnDataService.adjustReputation(player, -NegotiationConfig.REP_LOSS_WALK_AWAY)
-								DayCycleService.recordDealLost(player)
-								closeNegotiation(player, pickLine(neg.personality.dialogues.walkAway))
-								sendFeedback(player, false, string.format("%s cansou de esperar e foi embora!", neg.npcName))
-							else
-								pushOffer(player, neg, neg.lastDialogue)
+						if isPlayerInNegotiationZone(player) then
+							-- Dentro do balcão: reseta a carência e não desce a paciência.
+							neg.awaySeconds = 0
+						else
+							neg.awaySeconds += interval
+							-- Só começa a baixar a paciência após acabar o tempo de carência (ex.: 30s).
+							if neg.awaySeconds > NegotiationConfig.PATIENCE_GRACE_PERIOD_SECONDS then
+								neg.tolerance = math.max(0, neg.tolerance - decayPerTick)
+								if neg.tolerance <= 0 then
+									PawnDataService.adjustReputation(player, -NegotiationConfig.REP_LOSS_WALK_AWAY)
+									DayCycleService.recordDealLost(player)
+									closeNegotiation(player, pickLine(neg.personality.dialogues.walkAway))
+									sendFeedback(player, false, string.format("%s cansou de esperar e foi embora!", neg.npcName))
+								else
+									pushOffer(player, neg, neg.lastDialogue)
+								end
 							end
 						end
 					else
