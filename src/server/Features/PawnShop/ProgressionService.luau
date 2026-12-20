@@ -2,7 +2,7 @@
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
-local Experts = require(ReplicatedStorage.Shared.Config.Experts)
+local ExpertsConfig = require(ReplicatedStorage.Shared.Config.Experts)
 local Janitor = require(ReplicatedStorage.Shared.Modules.Janitor)
 local Logger = require(ReplicatedStorage.Shared.Modules.Logger)
 local PawnDataService = require(script.Parent.PawnDataService)
@@ -47,19 +47,19 @@ end
 
 function ProgressionService.unlockExpert(player: Player, expertId: string): (boolean, string)
 	local data = PawnDataService.getData(player)
-	local def = Experts[expertId]
+	local def = ExpertsConfig.EXPERTS[expertId]
 	if not data or not def then
 		return false, "Especialista inválido."
 	end
 	if data.unlockedExperts[expertId] then
 		return false, "Especialista já contratado."
 	end
-	if data.reputation < def.requiredReputation then
-		return false, string.format("Requer reputação %d.", def.requiredReputation)
+	if def.unlockCost > 0 and not PawnDataService.spendMoney(player, def.unlockCost) then
+		return false, string.format("Dinheiro insuficiente ($%d).", def.unlockCost)
 	end
 	data.unlockedExperts[expertId] = true
 	PawnDataService.sync(player)
-	return true, string.format("Especialista desbloqueado: %s!", def.name)
+	return true, string.format("Especialista desbloqueado: %s!", def.displayName)
 end
 
 function ProgressionService.Init()

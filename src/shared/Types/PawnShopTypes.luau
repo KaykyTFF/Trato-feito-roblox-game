@@ -78,13 +78,21 @@ export type PersonalityDefinition = {
 
 export type ExpertDefinition = {
 	id: string,
-	name: string,
+	displayName: string,
 	cost: number,
-	errorMargin: number, -- ex.: 0.15 = +/- 15%
-	fakeDetectChance: number,
-	toleranceCost: number,
-	requiredReputation: number,
+	analyzeSeconds: number,
+	baseErrorMargin: number, -- ex.: 0.30 = +-30%
+	authenticityAccuracyByZone: { [string]: number },
+	highRarityPenalty: number, -- aplicado a Epic e Legendary
+	unlockCost: number, -- 0 se disponivel desde o inicio
+	enabledInMvp: boolean,
+	patienceCost: number, -- perda padrao quando personalidade nao define reacao
 	description: string,
+}
+
+export type ExpertReaction = {
+	patienceDelta: number, -- negativo = perde paciencia; positivo = recupera
+	fleeChance: number, -- 0..1 chance do NPC fugir ao chamar especialista
 }
 
 export type ExpertReport = {
@@ -92,7 +100,7 @@ export type ExpertReport = {
 	expertName: string,
 	estimatedLow: number,
 	estimatedHigh: number,
-	verdict: "Authentic" | "Suspicious" | "Fake" | "Inconclusive",
+	verdict: "Authentic" | "SuspectFake" | "Suspicious" | "Fake" | "Inconclusive",
 	notes: string,
 }
 

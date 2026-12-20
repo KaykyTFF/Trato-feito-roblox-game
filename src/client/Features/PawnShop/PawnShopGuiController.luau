@@ -4,7 +4,7 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
 
-local Experts = require(ReplicatedStorage.Shared.Config.Experts)
+local ExpertsConfig = require(ReplicatedStorage.Shared.Config.Experts)
 local Janitor = require(ReplicatedStorage.Shared.Modules.Janitor)
 local Logger = require(ReplicatedStorage.Shared.Modules.Logger)
 local PawnShopTypes = require(ReplicatedStorage.Shared.Types.PawnShopTypes)
@@ -47,6 +47,7 @@ local CONDITION_META: { [ItemCondition]: { label: string, color: Color3 } } = {
 
 local VERDICT_META: { [string]: { label: string, color: Color3 } } = {
 	Authentic = { label = "AUTÊNTICO", color = Color3.fromRGB(76, 206, 124) },
+	SuspectFake = { label = "SUSPEITA DE FALSO", color = Color3.fromRGB(232, 78, 78) },
 	Suspicious = { label = "SUSPEITO", color = Color3.fromRGB(240, 178, 66) },
 	Fake = { label = "FALSO", color = Color3.fromRGB(232, 78, 78) },
 	Inconclusive = { label = "INCONCLUSIVO", color = Color3.fromRGB(165, 176, 198) },
@@ -516,16 +517,16 @@ local function buildUi(playerGui: PlayerGui)
 	reportLabel.Parent = expertPanel
 
 	local expertDefs = {
-		{ id = "Intern", color = Color3.fromRGB(82, 92, 118) },
-		{ id = "Appraiser", color = Color3.fromRGB(108, 82, 174) },
-		{ id = "Master", color = Color3.fromRGB(178, 130, 44) },
+		{ id = "apprentice", color = Color3.fromRGB(82, 92, 118) },
+		{ id = "junior", color = Color3.fromRGB(108, 82, 174) },
+		{ id = "senior", color = Color3.fromRGB(178, 130, 44) },
 	}
 	for i, info in ipairs(expertDefs) do
-		local def = Experts[info.id]
+		local def = ExpertsConfig.EXPERTS[info.id]
 		if def then
 			local btnWidth = 188
 			local xPos = 12 + (i - 1) * (btnWidth + 10)
-			local label = string.format("%s  •  %s", def.name, formatMoney(def.cost))
+			local label = string.format("%s  •  %s", def.displayName, formatMoney(def.cost))
 			local btn = makeButton(expertPanel, label, UDim2.new(0, btnWidth, 0, 32), UDim2.new(0, xPos, 0, 34), info.color, 12, 7)
 			btn.ZIndex = 13
 			janitor:add(btn.Activated:Connect(function()

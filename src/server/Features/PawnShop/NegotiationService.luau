@@ -260,6 +260,10 @@ local function handleExpert(player: Player, expertId: unknown)
 	if not neg then
 		return
 	end
+	if not isPlayerInNegotiationZone(player) then
+		sendFeedback(player, false, "Volte para trás do balcão para chamar um especialista.")
+		return
+	end
 	if neg.expertUsed then
 		sendFeedback(player, false, "Você já chamou um especialista nesta negociação.")
 		return
@@ -268,7 +272,20 @@ local function handleExpert(player: Player, expertId: unknown)
 		return
 	end
 
-	local report, tolCost, err = ExpertService.appraise(player, expertId :: string, neg.item)
+	local report, patienceDelta, fled, err = ExpertService.appraise(
+		player,
+		expertId :: string,
+		neg.item,
+		neg.itemDef.rarity,
+		neg.personality.id
+	)
+	if fled then
+		PawnDataService.adjustReputation(player, -NegotiationConfig.REP_LOSS_WALK_AWAY)
+		DayCycleService.recordDealLost(player)
+		closeNegotiation(player, pickLine(neg.personality.dialogues.walkAway))
+		sendFeedback(player, false, "O cliente se assustou com o especialista e fugiu!")
+		return
+	end
 	if not report then
 		sendFeedback(player, false, err or "Não foi possível chamar o especialista.")
 		return
@@ -276,7 +293,7 @@ local function handleExpert(player: Player, expertId: unknown)
 
 	neg.expertUsed = true
 	neg.expertReport = report
-	neg.tolerance = math.max(0, neg.tolerance - tolCost)
+	neg.tolerance = math.clamp(neg.tolerance + patienceDelta, 0, neg.maxTolerance)
 
 	if neg.tolerance <= 0 then
 		PawnDataService.adjustReputation(player, -NegotiationConfig.REP_LOSS_WALK_AWAY)

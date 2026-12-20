@@ -38,7 +38,7 @@ local function buildDefaultData(): PawnSaveData
 		currentZoneId = "Suburb",
 		stock = {},
 		unlockedExperts = {
-			Intern = true,
+			apprentice = true,
 		},
 		unlockedUpgrades = {},
 		totalDealsClosed = 0,
@@ -54,7 +54,7 @@ local function reconcile(raw: { [string]: any }): PawnSaveData
 		end
 	end
 	if type(raw.stock) ~= "table" then raw.stock = {} end
-	if type(raw.unlockedExperts) ~= "table" then raw.unlockedExperts = { Intern = true } end
+	if type(raw.unlockedExperts) ~= "table" then raw.unlockedExperts = { apprentice = true } end
 	if type(raw.unlockedUpgrades) ~= "table" then raw.unlockedUpgrades = {} end
 	raw.schemaVersion = CURRENT_SCHEMA_VERSION
 	return raw :: PawnSaveData
