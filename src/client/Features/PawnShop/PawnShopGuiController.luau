@@ -34,9 +34,26 @@ local function checkBehindCounter(): boolean
 	local hrp = character and character:FindFirstChild("HumanoidRootPart")
 	local map = workspace:FindFirstChild("Map")
 	local shop = map and map:FindFirstChild("PlayerPawnShop")
-	local counter = shop and shop:FindFirstChild("Counter")
-	if not hrp or not hrp:IsA("BasePart") or not counter or not counter:IsA("BasePart") then
-		return true -- fallback seguro se o balcão não existir
+	if not hrp or not hrp:IsA("BasePart") or not shop then
+		return true
+	end
+
+	-- Fonte principal (editável no Studio): ShopZones.PlayerZone.HitboxVolume
+	local shopZones = shop:FindFirstChild("ShopZones")
+	local playerZone = shopZones and shopZones:FindFirstChild("PlayerZone")
+	local hitbox = playerZone and playerZone:FindFirstChild("HitboxVolume")
+	if hitbox and hitbox:IsA("BasePart") then
+		local lp = hitbox.CFrame:PointToObjectSpace(hrp.Position)
+		local half = hitbox.Size * 0.5
+		return math.abs(lp.X) <= half.X
+			and math.abs(lp.Z) <= half.Z
+			and math.abs(lp.Y) <= (half.Y + 2.0)
+	end
+
+	-- Fallback caso a zona seja removida
+	local counter = shop:FindFirstChild("Counter")
+	if not counter or not counter:IsA("BasePart") then
+		return true
 	end
 
 	local localPos = counter.CFrame:PointToObjectSpace(hrp.Position)

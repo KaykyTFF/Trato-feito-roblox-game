@@ -118,18 +118,31 @@ local function getMaxQueueSize(player: Player): number
 	return size
 end
 
--- Calcula a posição física de cada vaga da fila (1 = balcão, 2+ = atrás até a calçada).
+-- Calcula a posição física de cada vaga da fila (lendo a HitboxVolume editável de NpcZone).
 local function getQueueSlotPosition(slotIndex: number): Vector3
-	local counterPos = getMainShopCounterPos()
+	local map = Workspace:FindFirstChild("Map")
+	local shop = map and map:FindFirstChild("PlayerPawnShop")
+	local shopZones = shop and shop:FindFirstChild("ShopZones")
+	local npcZone = shopZones and shopZones:FindFirstChild("NpcZone")
+	local npcHitbox = npcZone and npcZone:FindFirstChild("HitboxVolume")
+
+	local basePos: Vector3
+	if npcHitbox and npcHitbox:IsA("BasePart") then
+		basePos = Vector3.new(npcHitbox.Position.X, PEDESTRIAN_Y, npcHitbox.Position.Z)
+	else
+		local counterPos = getMainShopCounterPos()
+		basePos = Vector3.new(counterPos.X, PEDESTRIAN_Y, counterPos.Z + 3.6)
+	end
+
 	if slotIndex == 1 then
-		return Vector3.new(counterPos.X, PEDESTRIAN_Y, counterPos.Z + 3.6)
+		return basePos
 	elseif slotIndex == 2 then
-		return Vector3.new(counterPos.X, PEDESTRIAN_Y, counterPos.Z + 7.4)
+		return basePos + Vector3.new(0, 0, 3.8)
 	elseif slotIndex == 3 then
-		return Vector3.new(counterPos.X, PEDESTRIAN_Y, counterPos.Z + 11.2)
+		return basePos + Vector3.new(0, 0, 7.6)
 	else
 		local extra = slotIndex - 3
-		return Vector3.new(counterPos.X + extra * 3.4, PEDESTRIAN_Y, SIDEWALK_NORTH_Z)
+		return Vector3.new(basePos.X + extra * 3.4, PEDESTRIAN_Y, SIDEWALK_NORTH_Z)
 	end
 end
 
