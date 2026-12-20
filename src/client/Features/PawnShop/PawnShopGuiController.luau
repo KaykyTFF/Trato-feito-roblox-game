@@ -10,6 +10,7 @@ local Logger = require(ReplicatedStorage.Shared.Modules.Logger)
 local PawnShopTypes = require(ReplicatedStorage.Shared.Types.PawnShopTypes)
 local Progression = require(ReplicatedStorage.Shared.Config.Progression)
 local Remotes = require(ReplicatedStorage.Shared.Remotes.Remotes)
+local UITheme = require(ReplicatedStorage.Shared.Config.UITheme)
 
 local PawnShopController = require(script.Parent.PawnShopController)
 
@@ -19,38 +20,43 @@ type DaySummary = PawnShopTypes.DaySummary
 type ItemRarity = PawnShopTypes.ItemRarity
 type ItemCategory = PawnShopTypes.ItemCategory
 type ItemCondition = PawnShopTypes.ItemCondition
+type OfferHistoryEntry = PawnShopTypes.OfferHistoryEntry
 
 local SCOPE = "PawnShopGuiController"
-
-local RARITY_META: { [ItemRarity]: { label: string, color: Color3 } } = {
-	Common = { label = "COMUM", color = Color3.fromRGB(165, 174, 192) },
-	Uncommon = { label = "INCOMUM", color = Color3.fromRGB(76, 198, 122) },
-	Rare = { label = "RARO", color = Color3.fromRGB(74, 152, 245) },
-	Epic = { label = "ÉPICO", color = Color3.fromRGB(182, 102, 248) },
-	Legendary = { label = "LENDÁRIO", color = Color3.fromRGB(248, 192, 62) },
-}
+local C = UITheme.COLORS
+local F = UITheme.FONTS
+local R = UITheme.RADII
+local T = UITheme.TIMING
 
 local CATEGORY_LABELS: { [ItemCategory]: string } = {
-	Antiques = "Antiguidade",
-	Electronics = "Eletrônico",
-	Jewelry = "Joia",
+	Antiques = "Antiguidades",
+	Electronics = "Eletrônicos",
+	Jewelry = "Joias",
 	Art = "Arte",
-	Collectibles = "Colecionável",
+	Collectibles = "Colecionáveis",
 }
 
 local CONDITION_META: { [ItemCondition]: { label: string, color: Color3 } } = {
-	Damaged = { label = "Danificado", color = Color3.fromRGB(218, 86, 86) },
-	Worn = { label = "Usado", color = Color3.fromRGB(228, 168, 72) },
-	Good = { label = "Bom", color = Color3.fromRGB(92, 192, 132) },
-	Mint = { label = "Impecável", color = Color3.fromRGB(78, 178, 242) },
+	Damaged = { label = "Danificado", color = C.COND_DAMAGED },
+	Worn = { label = "Usado", color = C.COND_WORN },
+	Good = { label = "Bom", color = C.COND_GOOD },
+	Mint = { label = "Conservado", color = C.COND_MINT },
+}
+
+local RARITY_META: { [ItemRarity]: { label: string, color: Color3 } } = {
+	Common = { label = "Comum", color = C.RARITY_COMMON },
+	Uncommon = { label = "Incomum", color = C.RARITY_UNCOMMON },
+	Rare = { label = "Raro", color = C.RARITY_RARE },
+	Epic = { label = "Épico", color = C.RARITY_EPIC },
+	Legendary = { label = "Lendário", color = C.RARITY_LEGENDARY },
 }
 
 local VERDICT_META: { [string]: { label: string, color: Color3 } } = {
-	Authentic = { label = "AUTÊNTICO", color = Color3.fromRGB(76, 206, 124) },
-	SuspectFake = { label = "SUSPEITA DE FALSO", color = Color3.fromRGB(232, 78, 78) },
-	Suspicious = { label = "SUSPEITO", color = Color3.fromRGB(240, 178, 66) },
-	Fake = { label = "FALSO", color = Color3.fromRGB(232, 78, 78) },
-	Inconclusive = { label = "INCONCLUSIVO", color = Color3.fromRGB(165, 176, 198) },
+	Authentic = { label = "AUTÊNTICO", color = C.VERDICT_AUTH },
+	SuspectFake = { label = "SUSPEITA DE FALSO", color = C.VERDICT_FAKE },
+	Suspicious = { label = "SUSPEITO", color = C.VERDICT_WARN },
+	Fake = { label = "FALSO", color = C.VERDICT_FAKE },
+	Inconclusive = { label = "INCONCLUSIVO", color = C.VERDICT_NONE },
 }
 
 local PawnShopGuiController = {
@@ -62,7 +68,12 @@ local currentState: any = nil
 local currentOffer: PublicOfferView? = nil
 local activeDrawer: "Stock" | "Upgrades" | nil = nil
 local isBehindCounter = false
+local manuallyClosedOfferId: string? = nil
 local lastAnimatedOfferId: string? = nil
+local lastDialogueShown = ""
+local dialogueToken = 0
+local actionsLocked = false
+local isItemZoomed = false
 
 local function checkBehindCounter(): boolean
 	local player = Players.LocalPlayer
@@ -73,7 +84,6 @@ local function checkBehindCounter(): boolean
 		return false
 	end
 
-	-- Busca ShopZones tanto dentro de PlayerPawnShop quanto direto em Workspace.Map (funciona agrupado ou desagrupado).
 	local shop = map:FindFirstChild("PlayerPawnShop")
 	local shopZones = (shop and shop:FindFirstChild("ShopZones")) or map:FindFirstChild("ShopZones")
 	local playerZone = shopZones and shopZones:FindFirstChild("PlayerZone")
@@ -86,101 +96,43 @@ local function checkBehindCounter(): boolean
 			and math.abs(lp.Y) <= (half.Y + 2.0)
 	end
 
-	-- Fallback caso a zona seja removida
 	local counter = (shop and shop:FindFirstChild("Counter")) or map:FindFirstChild("Counter")
 	if not counter or not counter:IsA("BasePart") then
 		return false
 	end
-
 	local localPos = counter.CFrame:PointToObjectSpace(hrp.Position)
-	local withinWidth = math.abs(localPos.X) <= (counter.Size.X * 0.5 + 2.5)
-	local behindDepth = localPos.Z <= -0.5 and localPos.Z >= -9.0
-	local sameFloor = math.abs(localPos.Y) <= 8
-	return withinWidth and behindDepth and sameFloor
+	return math.abs(localPos.X) <= (counter.Size.X * 0.5 + 2.5)
+		and localPos.Z <= -0.5
+		and localPos.Z >= -9.0
+		and math.abs(localPos.Y) <= 8
 end
 
-local function formatMoney(amount: number): string
+local function formatCoins(amount: number): string
 	local formatted = string.format("%d", math.floor(amount + 0.5))
 	while true do
-		local nextStr, k = string.gsub(formatted, "^(%-?%d+)(%d%d%d)", "%1,%2")
+		local nextStr, k = string.gsub(formatted, "^(%-?%d+)(%d%d%d)", "%1.%2")
 		formatted = nextStr
 		if k == 0 then
 			break
 		end
 	end
-	return "$" .. formatted
+	return formatted .. " Moedas"
 end
 
-local function addCorner(parent: Instance, radius: number): UICorner
-	local c = Instance.new("UICorner")
-	c.CornerRadius = UDim.new(0, radius)
-	c.Parent = parent
-	return c
+local function formatShortNumber(amount: number): string
+	local formatted = string.format("%d", math.floor(amount + 0.5))
+	while true do
+		local nextStr, k = string.gsub(formatted, "^(%-?%d+)(%d%d%d)", "%1.%2")
+		formatted = nextStr
+		if k == 0 then
+			break
+		end
+	end
+	return formatted
 end
 
-local function addStroke(parent: Instance, color: Color3, thickness: number, transparency: number?): UIStroke
-	local s = Instance.new("UIStroke")
-	s.Color = color
-	s.Thickness = thickness
-	s.Transparency = transparency or 0
-	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-	s.Parent = parent
-	return s
-end
-
-local function lighten(color: Color3, factor: number): Color3
-	return color:Lerp(Color3.fromRGB(255, 255, 255), factor)
-end
-
-local function makeButton(
-	parent: Instance,
-	text: string,
-	size: UDim2,
-	pos: UDim2,
-	color: Color3,
-	textSize: number?,
-	radius: number?
-): TextButton
-	local btn = Instance.new("TextButton")
-	btn.Text = text
-	btn.Size = size
-	btn.Position = pos
-	btn.BackgroundColor3 = color
-	btn.AutoButtonColor = false
-	btn.TextColor3 = Color3.fromRGB(255, 255, 255)
-	btn.Font = Enum.Font.GothamBold
-	btn.TextSize = textSize or 13
-	btn.BorderSizePixel = 0
-	btn.Parent = parent
-	addCorner(btn, radius or 8)
-
-	local hoverColor = lighten(color, 0.14)
-	janitor:add(btn.MouseEnter:Connect(function()
-		TweenService:Create(btn, TweenInfo.new(0.12), { BackgroundColor3 = hoverColor }):Play()
-	end))
-	janitor:add(btn.MouseLeave:Connect(function()
-		TweenService:Create(btn, TweenInfo.new(0.12), { BackgroundColor3 = color }):Play()
-	end))
-	return btn
-end
-
-local function makePill(parent: Instance, text: string, bgColor: Color3, textColor: Color3): TextLabel
-	local pill = Instance.new("TextLabel")
-	pill.AutomaticSize = Enum.AutomaticSize.X
-	pill.Size = UDim2.new(0, 0, 0, 22)
-	pill.BackgroundColor3 = bgColor
-	pill.BorderSizePixel = 0
-	pill.Font = Enum.Font.GothamBlack
-	pill.TextSize = 11
-	pill.TextColor3 = textColor
-	pill.Text = text
-	pill.Parent = parent
-	addCorner(pill, 6)
-	local pad = Instance.new("UIPadding")
-	pad.PaddingLeft = UDim.new(0, 9)
-	pad.PaddingRight = UDim.new(0, 9)
-	pad.Parent = pill
-	return pill
+local function trackConn(conn: RBXScriptConnection)
+	janitor:add(conn)
 end
 
 local function buildUi(playerGui: PlayerGui)
@@ -192,385 +144,620 @@ local function buildUi(playerGui: PlayerGui)
 	local screenGui = Instance.new("ScreenGui")
 	screenGui.Name = "PawnShopHud"
 	screenGui.ResetOnSpawn = false
-	screenGui.IgnoreGuiInset = true
-	screenGui.Parent = playerGui
+	screenGui.ScreenInsets = Enum.ScreenInsets.CoreUISafeInsets
+	screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	janitor:add(screenGui)
 
-	-- ===== TOP HUD (Dinheiro, Reputação, Dia, Estoque) =====
+	-- ===== TOP HUD BAR =====
 	local topLabel = Instance.new("TextLabel")
-	topLabel.Position = UDim2.new(0, 20, 0, 18)
-	topLabel.Size = UDim2.new(0, 500, 0, 32)
+	topLabel.Name = "TopStatsLabel"
+	topLabel.Position = UDim2.new(0, 18, 0, 12)
+	topLabel.Size = UDim2.new(0, 520, 0, 30)
 	topLabel.BackgroundTransparency = 1
-	topLabel.Font = Enum.Font.GothamBlack
-	topLabel.TextSize = 22
-	topLabel.TextColor3 = Color3.fromRGB(155, 228, 148)
+	topLabel.Font = F.TITLE
+	topLabel.TextSize = 20
+	topLabel.TextColor3 = C.TEXT_GOLD
 	topLabel.TextXAlignment = Enum.TextXAlignment.Left
-	topLabel.Text = "$500  |  Rep: 0  |  Dia 1  |  Estoque: 0/10"
+	topLabel.Text = "500 Moedas  |  Rep: 0  |  Dia 1  |  Estoque: 0/10"
 	topLabel.ZIndex = 2
 	topLabel.Parent = screenGui
 	local topStroke = Instance.new("UIStroke")
-	topStroke.Color = Color3.fromRGB(14, 18, 22)
+	topStroke.Color = C.TEXT_PRIMARY
 	topStroke.Thickness = 2.2
 	topStroke.Parent = topLabel
 
 	local feedbackLabel = Instance.new("TextLabel")
-	feedbackLabel.Position = UDim2.new(0, 20, 0, 54)
+	feedbackLabel.Name = "FeedbackLabel"
+	feedbackLabel.Position = UDim2.new(0, 18, 0, 46)
 	feedbackLabel.Size = UDim2.new(0, 500, 0, 26)
-	feedbackLabel.BackgroundColor3 = Color3.fromRGB(20, 23, 32)
-	feedbackLabel.BackgroundTransparency = 0.2
-	feedbackLabel.Font = Enum.Font.GothamMedium
+	feedbackLabel.BackgroundColor3 = C.CARD_DARK
+	feedbackLabel.BackgroundTransparency = 0.14
+	feedbackLabel.Font = F.BODY
 	feedbackLabel.TextSize = 12
-	feedbackLabel.TextColor3 = Color3.fromRGB(225, 235, 250)
+	feedbackLabel.TextColor3 = C.TEXT_ON_DARK
 	feedbackLabel.TextXAlignment = Enum.TextXAlignment.Left
 	feedbackLabel.Text = "  Aguarde um cliente ou clique em 'Próximo Cliente'."
 	feedbackLabel.BorderSizePixel = 0
 	feedbackLabel.ZIndex = 2
 	feedbackLabel.Parent = screenGui
-	addCorner(feedbackLabel, 6)
-	addStroke(feedbackLabel, Color3.fromRGB(70, 82, 108), 1, 0.4)
+	UITheme.addCorner(feedbackLabel, R.PILL)
+	UITheme.addStroke(feedbackLabel, C.GOLD_FRAME, 1.2, 0.35)
 
-	-- Nav buttons (direita)
 	local nav = Instance.new("Frame")
+	nav.Name = "TopNav"
 	nav.AnchorPoint = Vector2.new(1, 0)
-	nav.Position = UDim2.new(1, -20, 0, 18)
-	nav.Size = UDim2.new(0, 368, 0, 36)
+	nav.Position = UDim2.new(1, -18, 0, 12)
+	nav.Size = UDim2.new(0, 372, 0, 36)
 	nav.BackgroundTransparency = 1
 	nav.ZIndex = 2
 	nav.Parent = screenGui
 
-	local nextBtn = makeButton(nav, "Próximo Cliente", UDim2.new(0, 136, 1, 0), UDim2.new(0, 0, 0, 0), Color3.fromRGB(48, 168, 112), 13, 8)
-	local stockBtn = makeButton(nav, "Estoque", UDim2.new(0, 102, 1, 0), UDim2.new(0, 144, 0, 0), Color3.fromRGB(60, 120, 200), 13, 8)
-	local upgBtn = makeButton(nav, "Melhorias", UDim2.new(0, 114, 1, 0), UDim2.new(0, 254, 0, 0), Color3.fromRGB(138, 88, 215), 13, 8)
+	local nextBtn = UITheme.createBeveledButton(nav, "NextBtn", "Próximo Cliente", UDim2.new(0, 138, 1, 0), UDim2.new(0, 0, 0, 0), C.BTN_ACCEPT, 13, 2, trackConn)
+	local stockBtn = UITheme.createBeveledButton(nav, "StockBtn", "Estoque", UDim2.new(0, 102, 1, 0), UDim2.new(0, 146, 0, 0), C.BTN_COUNTER, 13, 2, trackConn)
+	local upgBtn = UITheme.createBeveledButton(nav, "UpgradeBtn", "Melhorias", UDim2.new(0, 116, 1, 0), UDim2.new(0, 256, 0, 0), C.BTN_EXPERT, 13, 2, trackConn)
 
-	-- ===== BACKDROP ESCURECIDO (quando a proposta está no centro) =====
+	-- ===== BACKDROP ESCURECIDO =====
 	local offerBackdrop = Instance.new("Frame")
 	offerBackdrop.Name = "OfferBackdrop"
-	offerBackdrop.Size = UDim2.new(1, 0, 1, 0)
-	offerBackdrop.BackgroundColor3 = Color3.fromRGB(8, 10, 16)
-	offerBackdrop.BackgroundTransparency = 0.52
+	offerBackdrop.Size = UDim2.fromScale(1, 1)
+	offerBackdrop.BackgroundColor3 = C.BACKDROP
+	offerBackdrop.BackgroundTransparency = 0.44
 	offerBackdrop.BorderSizePixel = 0
 	offerBackdrop.Visible = false
 	offerBackdrop.ZIndex = 10
 	offerBackdrop.Parent = screenGui
 
-	-- ===== CARTÃO CENTRAL DE NEGOCIAÇÃO =====
-	local card = Instance.new("Frame")
-	card.Name = "OfferCard"
-	card.AnchorPoint = Vector2.new(0.5, 0.5)
-	card.Position = UDim2.new(0.5, 0, 0.51, 0)
-	card.Size = UDim2.new(0, 648, 0, 418)
-	card.BackgroundColor3 = Color3.fromRGB(19, 22, 31)
-	card.BorderSizePixel = 0
-	card.ClipsDescendants = true
-	card.Visible = false
-	card.ZIndex = 11
-	card.Parent = screenGui
-	addCorner(card, 16)
-	local cardStroke = addStroke(card, Color3.fromRGB(98, 110, 140), 2, 0.15)
+	-- ===== JANELA PRINCIPAL DE PROPOSTA (PERGAMINHO + MOLDURA DOURADA) =====
+	local dealWindow = Instance.new("Frame")
+	dealWindow.Name = "DealWindow"
+	dealWindow.AnchorPoint = Vector2.new(0.5, 0.5)
+	dealWindow.Position = UDim2.fromScale(0.5, 0.51)
+	dealWindow.Size = UDim2.fromScale(0.78, 0.78)
+	dealWindow.BackgroundTransparency = 1
+	dealWindow.Visible = false
+	dealWindow.ZIndex = 11
+	dealWindow.Parent = screenGui
 
-	local cardScale = Instance.new("UIScale")
-	cardScale.Scale = 1
-	cardScale.Parent = card
+	local aspect = Instance.new("UIAspectRatioConstraint")
+	aspect.AspectRatio = 1.56
+	aspect.AspectType = Enum.AspectType.FitWithinMaxSize
+	aspect.DominantAxis = Enum.DominantAxis.Width
+	aspect.Parent = dealWindow
 
-	local cardGradient = Instance.new("UIGradient")
-	cardGradient.Rotation = 90
-	cardGradient.Color = ColorSequence.new({
-		ColorSequenceKeypoint.new(0, Color3.fromRGB(30, 35, 49)),
-		ColorSequenceKeypoint.new(1, Color3.fromRGB(16, 18, 26)),
-	})
-	cardGradient.Parent = card
+	local sizeCap = Instance.new("UISizeConstraint")
+	sizeCap.MaxSize = Vector2.new(960, 620)
+	sizeCap.MinSize = Vector2.new(540, 350)
+	sizeCap.Parent = dealWindow
 
-	-- Faixa superior colorida pela raridade
-	local rarityAccent = Instance.new("Frame")
-	rarityAccent.Size = UDim2.new(1, 0, 0, 5)
-	rarityAccent.BackgroundColor3 = Color3.fromRGB(165, 174, 192)
-	rarityAccent.BorderSizePixel = 0
-	rarityAccent.ZIndex = 12
-	rarityAccent.Parent = card
+	local winScale = Instance.new("UIScale")
+	winScale.Scale = 1
+	winScale.Parent = dealWindow
 
-	-- Cabeçalho: Nome do item + Etiquetas + Preço Pedido
-	local header = Instance.new("Frame")
-	header.BackgroundTransparency = 1
-	header.Position = UDim2.new(0, 22, 0, 18)
-	header.Size = UDim2.new(1, -44, 0, 64)
-	header.ZIndex = 12
-	header.Parent = card
+	-- Moldura externa dourada ornamentada
+	local outerFrame = UITheme.createOrnamentFrame(
+		dealWindow,
+		"OuterGoldFrame",
+		UDim2.new(1, 0, 1, -18),
+		UDim2.new(0, 0, 0, 16),
+		11,
+		UITheme.ASSETS.panelFrame
+	)
+	UITheme.addStroke(outerFrame, C.GOLD_FRAME, 4.0, 0)
 
-	local headerLeft = Instance.new("Frame")
-	headerLeft.BackgroundTransparency = 1
-	headerLeft.Size = UDim2.new(1, -182, 1, 0)
-	headerLeft.ZIndex = 12
-	headerLeft.Parent = header
+	-- Faixa dourada centralizada no topo
+	local headerRibbon = Instance.new("Frame")
+	headerRibbon.Name = "HeaderRibbon"
+	headerRibbon.AnchorPoint = Vector2.new(0.5, 0)
+	headerRibbon.Position = UDim2.new(0.5, 0, 0, -2)
+	headerRibbon.Size = UDim2.new(0.54, 0, 0, 42)
+	headerRibbon.ZIndex = 15
+	UITheme.applyPanelStyle(headerRibbon, C.GOLD_HIGHLIGHT, C.GOLD_FRAME, C.BRONZE_DARK, R.CARD, 2.5)
+	UITheme.applyNineSliceOverlay(headerRibbon, UITheme.ASSETS.headerRibbon, 15)
+	headerRibbon.Parent = dealWindow
 
-	local itemTitle = Instance.new("TextLabel")
-	itemTitle.BackgroundTransparency = 1
-	itemTitle.Size = UDim2.new(1, 0, 0, 30)
-	itemTitle.Font = Enum.Font.GothamBlack
-	itemTitle.TextSize = 24
-	itemTitle.TextColor3 = Color3.fromRGB(255, 255, 255)
-	itemTitle.TextXAlignment = Enum.TextXAlignment.Left
-	itemTitle.TextTruncate = Enum.TextTruncate.AtEnd
-	itemTitle.ZIndex = 12
-	itemTitle.Parent = headerLeft
+	local headerTitle = Instance.new("TextLabel")
+	headerTitle.Name = "TitleLabel"
+	headerTitle.Size = UDim2.fromScale(1, 1)
+	headerTitle.BackgroundTransparency = 1
+	headerTitle.Font = F.TITLE
+	headerTitle.TextSize = 20
+	headerTitle.TextColor3 = C.TEXT_PRIMARY
+	headerTitle.Text = "TRATO FEITO — NEGOCIAÇÃO"
+	headerTitle.ZIndex = 16
+	headerTitle.Parent = headerRibbon
 
-	local badgesRow = Instance.new("Frame")
-	badgesRow.BackgroundTransparency = 1
-	badgesRow.Position = UDim2.new(0, 0, 0, 34)
-	badgesRow.Size = UDim2.new(1, 0, 0, 24)
-	badgesRow.ZIndex = 12
-	badgesRow.Parent = headerLeft
-	local badgesLayout = Instance.new("UIListLayout")
-	badgesLayout.FillDirection = Enum.FillDirection.Horizontal
-	badgesLayout.Padding = UDim.new(0, 6)
-	badgesLayout.VerticalAlignment = Enum.VerticalAlignment.Center
-	badgesLayout.Parent = badgesRow
+	-- Indicador discreto da fila
+	local queueBadge = Instance.new("Frame")
+	queueBadge.Name = "QueueBadge"
+	queueBadge.AnchorPoint = Vector2.new(1, 0)
+	queueBadge.Position = UDim2.new(1, -16, 0, 26)
+	queueBadge.Size = UDim2.new(0, 92, 0, 24)
+	queueBadge.ZIndex = 15
+	UITheme.applyPanelStyle(queueBadge, C.CARD_DARK, C.BRONZE_DARK, C.GOLD_FRAME, R.PILL, 1.5)
+	queueBadge.Parent = dealWindow
 
-	local rarityPill = makePill(badgesRow, "COMUM", Color3.fromRGB(70, 76, 92), Color3.fromRGB(255, 255, 255))
-	rarityPill.ZIndex = 12
-	local conditionPill = makePill(badgesRow, "Usado", Color3.fromRGB(228, 168, 72), Color3.fromRGB(20, 20, 24))
-	conditionPill.ZIndex = 12
-	local categoryPill = makePill(badgesRow, "Antiguidade", Color3.fromRGB(48, 56, 76), Color3.fromRGB(215, 224, 242))
-	categoryPill.ZIndex = 12
+	local queueText = Instance.new("TextLabel")
+	queueText.Size = UDim2.fromScale(1, 1)
+	queueText.BackgroundTransparency = 1
+	queueText.Font = F.SUBTITLE
+	queueText.TextSize = 12
+	queueText.TextColor3 = C.TEXT_GOLD
+	queueText.Text = "Fila: 0"
+	queueText.ZIndex = 16
+	queueText.Parent = queueBadge
 
-	-- Price Tag Box (direita)
-	local priceBox = Instance.new("Frame")
-	priceBox.AnchorPoint = Vector2.new(1, 0)
-	priceBox.Position = UDim2.new(1, 0, 0, 0)
-	priceBox.Size = UDim2.new(0, 172, 0, 62)
-	priceBox.BackgroundColor3 = Color3.fromRGB(44, 36, 18)
-	priceBox.BorderSizePixel = 0
-	priceBox.ZIndex = 12
-	priceBox.Parent = header
-	addCorner(priceBox, 10)
-	addStroke(priceBox, Color3.fromRGB(244, 198, 76), 1.5, 0.25)
+	-- Corpo em 2 colunas
+	local body = Instance.new("Frame")
+	body.Name = "BodyColumns"
+	body.BackgroundTransparency = 1
+	body.Position = UDim2.new(0, 20, 0, 48)
+	body.Size = UDim2.new(1, -40, 1, -104)
+	body.ZIndex = 12
+	body.Parent = dealWindow
 
-	local priceTagCaption = Instance.new("TextLabel")
-	priceTagCaption.BackgroundTransparency = 1
-	priceTagCaption.Position = UDim2.new(0, 10, 0, 6)
-	priceTagCaption.Size = UDim2.new(1, -20, 0, 14)
-	priceTagCaption.Font = Enum.Font.GothamBlack
-	priceTagCaption.TextSize = 10
-	priceTagCaption.TextColor3 = Color3.fromRGB(246, 206, 104)
-	priceTagCaption.TextXAlignment = Enum.TextXAlignment.Right
-	priceTagCaption.Text = "PEDIDO DO CLIENTE"
-	priceTagCaption.ZIndex = 12
-	priceTagCaption.Parent = priceBox
+	-- ===== COLUNA ESQUERDA (ITEM) =====
+	local leftCol = Instance.new("Frame")
+	leftCol.Name = "LeftColumn"
+	leftCol.BackgroundTransparency = 1
+	leftCol.Size = UDim2.new(0.43, -8, 1, 0)
+	leftCol.ZIndex = 12
+	leftCol.Parent = body
 
-	local askLabel = Instance.new("TextLabel")
-	askLabel.BackgroundTransparency = 1
-	askLabel.Position = UDim2.new(0, 10, 0, 20)
-	askLabel.Size = UDim2.new(1, -20, 0, 36)
-	askLabel.Font = Enum.Font.GothamBlack
-	askLabel.TextSize = 28
-	askLabel.TextColor3 = Color3.fromRGB(255, 224, 118)
-	askLabel.TextXAlignment = Enum.TextXAlignment.Right
-	askLabel.Text = "$0"
-	askLabel.ZIndex = 12
-	askLabel.Parent = priceBox
+	local itemFrame = UITheme.createOrnamentFrame(
+		leftCol,
+		"ItemFrame",
+		UDim2.new(1, 0, 0.72, -6),
+		UDim2.new(0, 0, 0, 0),
+		12,
+		UITheme.ASSETS.itemFrame
+	)
+	local itemFrameStroke = itemFrame:FindFirstChildOfClass("UIStroke")
 
-	-- Descrição do item
-	local descLabel = Instance.new("TextLabel")
-	descLabel.BackgroundTransparency = 1
-	descLabel.Position = UDim2.new(0, 22, 0, 84)
-	descLabel.Size = UDim2.new(1, -44, 0, 20)
-	descLabel.Font = Enum.Font.Gotham
-	descLabel.TextSize = 13
-	descLabel.TextColor3 = Color3.fromRGB(178, 190, 214)
-	descLabel.TextXAlignment = Enum.TextXAlignment.Left
-	descLabel.TextTruncate = Enum.TextTruncate.AtEnd
-	descLabel.ZIndex = 12
-	descLabel.Parent = card
+	-- Placa escura do nome do item no topo da moldura
+	local namePlate = Instance.new("Frame")
+	namePlate.Name = "ItemNamePlate"
+	namePlate.AnchorPoint = Vector2.new(0.5, 0)
+	namePlate.Position = UDim2.new(0.5, 0, 0, -10)
+	namePlate.Size = UDim2.new(0.84, 0, 0, 32)
+	namePlate.ZIndex = 14
+	UITheme.applyPanelStyle(namePlate, C.CARD_DARK, Color3.fromRGB(48, 33, 20), C.GOLD_FRAME, R.CARD, 2)
+	namePlate.Parent = itemFrame
 
-	-- Balão do cliente (nome, personalidade, rodadas e fala)
-	local npcBox = Instance.new("Frame")
-	npcBox.Position = UDim2.new(0, 22, 0, 112)
-	npcBox.Size = UDim2.new(1, -44, 0, 68)
-	npcBox.BackgroundColor3 = Color3.fromRGB(28, 33, 46)
-	npcBox.BorderSizePixel = 0
-	npcBox.ZIndex = 12
-	npcBox.Parent = card
-	addCorner(npcBox, 10)
-	addStroke(npcBox, Color3.fromRGB(68, 78, 104), 1, 0.35)
+	local itemNameLabel = Instance.new("TextLabel")
+	itemNameLabel.Size = UDim2.new(1, -14, 1, 0)
+	itemNameLabel.Position = UDim2.new(0, 7, 0, 0)
+	itemNameLabel.BackgroundTransparency = 1
+	itemNameLabel.Font = F.TITLE
+	itemNameLabel.TextSize = 15
+	itemNameLabel.TextColor3 = C.TEXT_GOLD
+	itemNameLabel.TextTruncate = Enum.TextTruncate.AtEnd
+	itemNameLabel.Text = "ITEM"
+	itemNameLabel.ZIndex = 15
+	itemNameLabel.Parent = namePlate
 
-	local npcNameLabel = Instance.new("TextLabel")
-	npcNameLabel.BackgroundTransparency = 1
-	npcNameLabel.Position = UDim2.new(0, 14, 0, 8)
-	npcNameLabel.Size = UDim2.new(1, -180, 0, 20)
-	npcNameLabel.Font = Enum.Font.GothamBold
-	npcNameLabel.TextSize = 13
-	npcNameLabel.TextColor3 = Color3.fromRGB(218, 228, 248)
-	npcNameLabel.TextXAlignment = Enum.TextXAlignment.Left
-	npcNameLabel.ZIndex = 12
-	npcNameLabel.Parent = npcBox
+	-- Área do ícone 2D + suporte a zoom para inspecionar pistas
+	local itemPreviewBtn = Instance.new("TextButton")
+	itemPreviewBtn.Name = "ItemPreviewButton"
+	itemPreviewBtn.AutoButtonColor = false
+	itemPreviewBtn.Text = ""
+	itemPreviewBtn.BackgroundColor3 = C.CARD_INNER
+	itemPreviewBtn.Position = UDim2.new(0, 14, 0, 28)
+	itemPreviewBtn.Size = UDim2.new(1, -28, 1, -56)
+	itemPreviewBtn.ClipsDescendants = true
+	itemPreviewBtn.ZIndex = 13
+	itemPreviewBtn.Parent = itemFrame
+	UITheme.addCorner(itemPreviewBtn, R.CARD)
+	UITheme.addStroke(itemPreviewBtn, C.INNER_BORDER, 1.2, 0.25)
+
+	local itemPreviewScale = Instance.new("UIScale")
+	itemPreviewScale.Scale = 1
+	itemPreviewScale.Parent = itemPreviewBtn
+
+	local itemIconGlyph = Instance.new("TextLabel")
+	itemIconGlyph.Name = "ItemIconPlaceholder"
+	itemIconGlyph.AnchorPoint = Vector2.new(0.5, 0.5)
+	itemIconGlyph.Position = UDim2.fromScale(0.5, 0.44)
+	itemIconGlyph.Size = UDim2.fromScale(0.6, 0.5)
+	itemIconGlyph.BackgroundTransparency = 1
+	itemIconGlyph.Font = F.TITLE
+	itemIconGlyph.TextSize = 54
+	itemIconGlyph.TextColor3 = C.BRONZE_DARK
+	itemIconGlyph.Text = "🏺"
+	itemIconGlyph.ZIndex = 14
+	itemIconGlyph.Parent = itemPreviewBtn
+
+	local itemDescLabel = Instance.new("TextLabel")
+	itemDescLabel.Name = "ItemDescLabel"
+	itemDescLabel.AnchorPoint = Vector2.new(0.5, 1)
+	itemDescLabel.Position = UDim2.new(0.5, 0, 1, -10)
+	itemDescLabel.Size = UDim2.new(1, -18, 0, 42)
+	itemDescLabel.BackgroundTransparency = 1
+	itemDescLabel.Font = F.BODY
+	itemDescLabel.TextSize = 12
+	itemDescLabel.TextColor3 = C.TEXT_MUTED
+	itemDescLabel.TextWrapped = true
+	itemDescLabel.Text = ""
+	itemDescLabel.ZIndex = 14
+	itemDescLabel.Parent = itemPreviewBtn
+
+	local zoomHint = Instance.new("TextLabel")
+	zoomHint.AnchorPoint = Vector2.new(0.5, 1)
+	zoomHint.Position = UDim2.new(0.5, 0, 1, -6)
+	zoomHint.Size = UDim2.new(1, -20, 0, 18)
+	zoomHint.BackgroundTransparency = 1
+	zoomHint.Font = F.SUBTITLE
+	zoomHint.TextSize = 11
+	zoomHint.TextColor3 = C.TEXT_MUTED
+	zoomHint.Text = "Clique na peça para aproximar"
+	zoomHint.ZIndex = 14
+	zoomHint.Parent = itemFrame
+
+	-- Caixa "Estatísticas do Item" (3 colunas: Valor Pedido, Condição, Categoria / Avaliação)
+	local statsBox = Instance.new("Frame")
+	statsBox.Name = "ItemStatsBox"
+	statsBox.Position = UDim2.new(0, 0, 0.72, 6)
+	statsBox.Size = UDim2.new(1, 0, 0.28, -6)
+	statsBox.ZIndex = 12
+	UITheme.applyPanelStyle(statsBox, C.CARD_INNER, C.PANEL_BG_ALT, C.GOLD_FRAME, R.CARD, 2)
+	statsBox.Parent = leftCol
+
+	local statsTitle = Instance.new("TextLabel")
+	statsTitle.AnchorPoint = Vector2.new(0.5, 0)
+	statsTitle.Position = UDim2.new(0.5, 0, 0, -10)
+	statsTitle.Size = UDim2.new(0.62, 0, 0, 22)
+	statsTitle.BackgroundColor3 = C.PANEL_BG_ALT
+	statsTitle.Font = F.SUBTITLE
+	statsTitle.TextSize = 12
+	statsTitle.TextColor3 = C.TEXT_PRIMARY
+	statsTitle.Text = "Estatísticas do Item"
+	statsTitle.ZIndex = 14
+	statsTitle.Parent = statsBox
+	UITheme.addCorner(statsTitle, R.PILL)
+	UITheme.addStroke(statsTitle, C.BRONZE_DARK, 1.4, 0.15)
+
+	local statsRow = Instance.new("Frame")
+	statsRow.BackgroundTransparency = 1
+	statsRow.Position = UDim2.new(0, 8, 0, 16)
+	statsRow.Size = UDim2.new(1, -16, 1, -22)
+	statsRow.ZIndex = 13
+	statsRow.Parent = statsBox
+	local statsLayout = Instance.new("UIListLayout")
+	statsLayout.FillDirection = Enum.FillDirection.Horizontal
+	statsLayout.HorizontalFlex = Enum.UIFlexAlignment.Fill
+	statsLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+	statsLayout.Padding = UDim.new(0, 6)
+	statsLayout.Parent = statsRow
+
+	local function makeStatCol(name: string, caption: string): TextLabel
+		local col = Instance.new("Frame")
+		col.Name = name
+		col.BackgroundTransparency = 1
+		col.Size = UDim2.fromScale(0, 1)
+		col.ZIndex = 13
+		col.Parent = statsRow
+		local cap = Instance.new("TextLabel")
+		cap.Size = UDim2.new(1, 0, 0, 16)
+		cap.BackgroundTransparency = 1
+		cap.Font = F.BODY
+		cap.TextSize = 11
+		cap.TextColor3 = C.TEXT_MUTED
+		cap.Text = caption
+		cap.ZIndex = 13
+		cap.Parent = col
+		local val = Instance.new("TextLabel")
+		val.Position = UDim2.new(0, 0, 0, 16)
+		val.Size = UDim2.new(1, 0, 1, -18)
+		val.BackgroundTransparency = 1
+		val.Font = F.NUMBER
+		val.TextSize = 14
+		val.TextColor3 = C.TEXT_PRIMARY
+		val.TextWrapped = true
+		val.Text = "-"
+		val.ZIndex = 13
+		val.Parent = col
+		return val
+	end
+
+	local statAskedVal = makeStatCol("ColAsked", "Valor Pedido")
+	local statCondVal = makeStatCol("ColCondition", "Condição")
+	local statStatusVal = makeStatCol("ColStatus", "Avaliação")
+
+	-- ===== COLUNA DIREITA (NEGOCIAÇÃO COM CLIENTE) =====
+	local rightCol = Instance.new("Frame")
+	rightCol.Name = "RightColumn"
+	rightCol.BackgroundTransparency = 1
+	rightCol.Position = UDim2.new(0.43, 8, 0, 0)
+	rightCol.Size = UDim2.new(0.57, -8, 1, 0)
+	rightCol.ZIndex = 12
+	rightCol.Parent = body
+
+	local sectionHeader = Instance.new("Frame")
+	sectionHeader.Name = "SectionHeader"
+	sectionHeader.Size = UDim2.new(1, 0, 0, 28)
+	sectionHeader.ZIndex = 12
+	UITheme.applyPanelStyle(sectionHeader, C.PANEL_BG_ALT, Color3.fromRGB(222, 204, 174), C.INNER_BORDER, R.PILL, 1.4)
+	sectionHeader.Parent = rightCol
+
+	local sectionTitle = Instance.new("TextLabel")
+	sectionTitle.Size = UDim2.fromScale(1, 1)
+	sectionTitle.BackgroundTransparency = 1
+	sectionTitle.Font = F.TITLE
+	sectionTitle.TextSize = 14
+	sectionTitle.TextColor3 = C.TEXT_PRIMARY
+	sectionTitle.Text = "◆  NEGOCIAÇÃO COM CLIENTE  ◆"
+	sectionTitle.ZIndex = 13
+	sectionTitle.Parent = sectionHeader
+
+	-- Cartão do cliente (retrato/emote + nome SEM personalidade + fala letra a letra)
+	local clientCard = Instance.new("Frame")
+	clientCard.Name = "ClientCard"
+	clientCard.Position = UDim2.new(0, 0, 0, 34)
+	clientCard.Size = UDim2.new(1, 0, 0, 82)
+	clientCard.ZIndex = 12
+	UITheme.applyPanelStyle(clientCard, C.CARD_INNER, C.PANEL_BG, C.INNER_BORDER, R.CARD, 1.8)
+	clientCard.Parent = rightCol
+
+	local portraitBox = Instance.new("Frame")
+	portraitBox.Name = "PortraitBox"
+	portraitBox.Position = UDim2.new(0, 10, 0, 10)
+	portraitBox.Size = UDim2.new(0, 42, 0, 42)
+	portraitBox.ZIndex = 13
+	UITheme.applyPanelStyle(portraitBox, C.BRONZE_DARK, C.CARD_DARK, C.GOLD_FRAME, 21, 1.6)
+	portraitBox.Parent = clientCard
+
+	local portraitEmoji = Instance.new("TextLabel")
+	portraitEmoji.Size = UDim2.fromScale(1, 1)
+	portraitEmoji.BackgroundTransparency = 1
+	portraitEmoji.TextSize = 22
+	portraitEmoji.Text = "🧑"
+	portraitEmoji.ZIndex = 14
+	portraitEmoji.Parent = portraitBox
+
+	local clientNameLabel = Instance.new("TextLabel")
+	clientNameLabel.Name = "ClientNameLabel"
+	clientNameLabel.Position = UDim2.new(0, 62, 0, 8)
+	clientNameLabel.Size = UDim2.new(1, -72, 0, 20)
+	clientNameLabel.BackgroundTransparency = 1
+	clientNameLabel.Font = F.TITLE
+	clientNameLabel.TextSize = 15
+	clientNameLabel.TextColor3 = C.TEXT_PRIMARY
+	clientNameLabel.TextXAlignment = Enum.TextXAlignment.Left
+	clientNameLabel.Text = "Cliente"
+	clientNameLabel.ZIndex = 13
+	clientNameLabel.Parent = clientCard
 
 	local dialogueLabel = Instance.new("TextLabel")
+	dialogueLabel.Name = "DialogueLabel"
+	dialogueLabel.Position = UDim2.new(0, 62, 0, 28)
+	dialogueLabel.Size = UDim2.new(1, -72, 0, 48)
 	dialogueLabel.BackgroundTransparency = 1
-	dialogueLabel.Position = UDim2.new(0, 14, 0, 30)
-	dialogueLabel.Size = UDim2.new(1, -28, 0, 32)
-	dialogueLabel.Font = Enum.Font.GothamMedium
-	dialogueLabel.TextSize = 14
-	dialogueLabel.TextColor3 = Color3.fromRGB(246, 248, 255)
+	dialogueLabel.Font = F.BODY
+	dialogueLabel.TextSize = 13
+	dialogueLabel.TextColor3 = C.TEXT_MUTED
 	dialogueLabel.TextXAlignment = Enum.TextXAlignment.Left
+	dialogueLabel.TextYAlignment = Enum.TextYAlignment.Top
 	dialogueLabel.TextWrapped = true
-	dialogueLabel.ZIndex = 12
-	dialogueLabel.Parent = npcBox
+	dialogueLabel.Text = ""
+	dialogueLabel.ZIndex = 13
+	dialogueLabel.Parent = clientCard
 
-	-- Barra de Paciência (4 faixas de cor, SEM número exato — v0.6 Seção 4.14)
-	local tolHeader = Instance.new("TextLabel")
-	tolHeader.BackgroundTransparency = 1
-	tolHeader.Position = UDim2.new(0, 22, 0, 189)
-	tolHeader.Size = UDim2.new(1, -44, 0, 16)
-	tolHeader.Font = Enum.Font.GothamBold
-	tolHeader.TextSize = 11
-	tolHeader.TextColor3 = Color3.fromRGB(178, 190, 214)
-	tolHeader.TextXAlignment = Enum.TextXAlignment.Left
-	tolHeader.Text = "PACIÊNCIA DO CLIENTE"
-	tolHeader.ZIndex = 12
-	tolHeader.Parent = card
+	-- Barra de Paciência (APENAS visual, 4 faixas — SEM número/%)
+	local patienceLabel = Instance.new("TextLabel")
+	patienceLabel.Position = UDim2.new(0, 2, 0, 122)
+	patienceLabel.Size = UDim2.new(1, -4, 0, 16)
+	patienceLabel.BackgroundTransparency = 1
+	patienceLabel.Font = F.SUBTITLE
+	patienceLabel.TextSize = 11
+	patienceLabel.TextColor3 = C.TEXT_PRIMARY
+	patienceLabel.TextXAlignment = Enum.TextXAlignment.Left
+	patienceLabel.Text = "PACIÊNCIA DO CLIENTE"
+	patienceLabel.ZIndex = 12
+	patienceLabel.Parent = rightCol
 
-	local tolBg = Instance.new("Frame")
-	tolBg.Position = UDim2.new(0, 22, 0, 208)
-	tolBg.Size = UDim2.new(1, -44, 0, 16)
-	tolBg.BackgroundColor3 = Color3.fromRGB(36, 40, 54)
-	tolBg.BorderSizePixel = 0
-	tolBg.ClipsDescendants = true
-	tolBg.ZIndex = 12
-	tolBg.Parent = card
-	addCorner(tolBg, 8)
-	addStroke(tolBg, Color3.fromRGB(68, 76, 98), 1, 0.3)
+	local patienceTrack = Instance.new("Frame")
+	patienceTrack.Name = "PatienceBarTrack"
+	patienceTrack.Position = UDim2.new(0, 0, 0, 140)
+	patienceTrack.Size = UDim2.new(1, 0, 0, 18)
+	patienceTrack.BackgroundColor3 = C.PATIENCE_TRACK
+	patienceTrack.BorderSizePixel = 0
+	patienceTrack.ClipsDescendants = true
+	patienceTrack.ZIndex = 12
+	patienceTrack.Parent = rightCol
+	UITheme.addCorner(patienceTrack, 9)
+	UITheme.addStroke(patienceTrack, C.BRONZE_DARK, 1.8, 0)
 
-	local tolFill = Instance.new("Frame")
-	tolFill.Size = UDim2.new(1, 0, 1, 0)
-	tolFill.BackgroundColor3 = Color3.fromRGB(78, 205, 118)
-	tolFill.BorderSizePixel = 0
-	tolFill.ZIndex = 13
-	tolFill.Parent = tolBg
-	addCorner(tolFill, 8)
+	local patienceFill = Instance.new("Frame")
+	patienceFill.Name = "PatienceBarFill"
+	patienceFill.Size = UDim2.fromScale(1, 1)
+	patienceFill.BackgroundColor3 = C.PATIENCE_GREEN
+	patienceFill.BorderSizePixel = 0
+	patienceFill.ZIndex = 13
+	patienceFill.Parent = patienceTrack
+	UITheme.addCorner(patienceFill, 9)
 
-	-- Área do Especialista
+	-- Bloco Especialista (Aprendiz ativo no MVP; Júnior/Pleno bloqueados)
 	local expertPanel = Instance.new("Frame")
-	expertPanel.Position = UDim2.new(0, 22, 0, 234)
-	expertPanel.Size = UDim2.new(1, -44, 0, 74)
-	expertPanel.BackgroundColor3 = Color3.fromRGB(24, 28, 40)
-	expertPanel.BorderSizePixel = 0
+	expertPanel.Name = "ExpertPanel"
+	expertPanel.Position = UDim2.new(0, 0, 0, 166)
+	expertPanel.Size = UDim2.new(1, 0, 0, 74)
 	expertPanel.ZIndex = 12
-	expertPanel.Parent = card
-	addCorner(expertPanel, 10)
-	addStroke(expertPanel, Color3.fromRGB(74, 86, 118), 1, 0.35)
+	UITheme.applyPanelStyle(expertPanel, C.CARD_DARK, Color3.fromRGB(48, 33, 20), C.GOLD_FRAME, R.CARD, 2)
+	expertPanel.Parent = rightCol
 
-	local reportLabel = Instance.new("TextLabel")
-	reportLabel.BackgroundTransparency = 1
-	reportLabel.Position = UDim2.new(0, 12, 0, 6)
-	reportLabel.Size = UDim2.new(1, -24, 0, 24)
-	reportLabel.Font = Enum.Font.GothamBold
-	reportLabel.TextSize = 12
-	reportLabel.TextColor3 = Color3.fromRGB(172, 214, 255)
-	reportLabel.TextXAlignment = Enum.TextXAlignment.Left
-	reportLabel.TextTruncate = Enum.TextTruncate.AtEnd
-	reportLabel.Text = "Especialista: ainda não avaliado (chamar reduz a paciência)"
-	reportLabel.ZIndex = 12
-	reportLabel.Parent = expertPanel
+	local expertStatusLabel = Instance.new("TextLabel")
+	expertStatusLabel.Name = "ExpertStatusLabel"
+	expertStatusLabel.Position = UDim2.new(0, 10, 0, 6)
+	expertStatusLabel.Size = UDim2.new(1, -20, 0, 24)
+	expertStatusLabel.BackgroundTransparency = 1
+	expertStatusLabel.Font = F.SUBTITLE
+	expertStatusLabel.TextSize = 12
+	expertStatusLabel.TextColor3 = C.TEXT_GOLD
+	expertStatusLabel.TextXAlignment = Enum.TextXAlignment.Left
+	expertStatusLabel.TextTruncate = Enum.TextTruncate.AtEnd
+	expertStatusLabel.Text = "Especialista: aguardando avaliação"
+	expertStatusLabel.ZIndex = 13
+	expertStatusLabel.Parent = expertPanel
 
-	local expertDefs = {
-		{ id = "apprentice", color = Color3.fromRGB(82, 92, 118) },
-		{ id = "junior", color = Color3.fromRGB(108, 82, 174) },
-		{ id = "senior", color = Color3.fromRGB(178, 130, 44) },
-	}
-	for i, info in ipairs(expertDefs) do
-		local def = ExpertsConfig.EXPERTS[info.id]
-		if def then
-			local btnWidth = 188
-			local xPos = 12 + (i - 1) * (btnWidth + 10)
-			local label = string.format("%s  •  %s", def.displayName, formatMoney(def.cost))
-			local btn = makeButton(expertPanel, label, UDim2.new(0, btnWidth, 0, 32), UDim2.new(0, xPos, 0, 34), info.color, 12, 7)
-			btn.ZIndex = 13
-			janitor:add(btn.Activated:Connect(function()
-				PawnShopController.callExpert(info.id)
-			end))
-		end
-	end
+	local appDef = ExpertsConfig.EXPERTS.apprentice
+	local junDef = ExpertsConfig.EXPERTS.junior
+	local senDef = ExpertsConfig.EXPERTS.senior
 
-	-- Linha de contraproposta rápida (% abaixo do pedido público) + campo de valor
+	local expertRow = Instance.new("Frame")
+	expertRow.BackgroundTransparency = 1
+	expertRow.Position = UDim2.new(0, 10, 0, 34)
+	expertRow.Size = UDim2.new(1, -20, 0, 32)
+	expertRow.ZIndex = 13
+	expertRow.Parent = expertPanel
+	local exLayout = Instance.new("UIListLayout")
+	exLayout.FillDirection = Enum.FillDirection.Horizontal
+	exLayout.HorizontalFlex = Enum.UIFlexAlignment.Fill
+	exLayout.Padding = UDim.new(0, 6)
+	exLayout.Parent = expertRow
+
+	local apprenticeBtn = UITheme.createBeveledButton(
+		expertRow,
+		"ApprenticeBtn",
+		string.format("%s • %s", appDef.displayName, formatCoins(appDef.cost)),
+		UDim2.fromScale(0, 1),
+		UDim2.new(),
+		C.BTN_EXPERT,
+		11,
+		14,
+		trackConn
+	)
+	local juniorBtn = UITheme.createBeveledButton(
+		expertRow,
+		"JuniorLockedBtn",
+		string.format("%s (Em breve)", junDef.displayName),
+		UDim2.fromScale(0, 1),
+		UDim2.new(),
+		C.BTN_LOCKED,
+		11,
+		14,
+		trackConn
+	)
+	juniorBtn.Active = false
+	local seniorBtn = UITheme.createBeveledButton(
+		expertRow,
+		"SeniorLockedBtn",
+		string.format("%s (Em breve)", senDef.displayName),
+		UDim2.fromScale(0, 1),
+		UDim2.new(),
+		C.BTN_LOCKED,
+		11,
+		14,
+		trackConn
+	)
+	seniorBtn.Active = false
+
+	-- Contraproposta (input + ▲/▼ + Enviar)
+	local counterLabel = Instance.new("TextLabel")
+	counterLabel.Position = UDim2.new(0, 2, 0, 248)
+	counterLabel.Size = UDim2.new(1, -4, 0, 16)
+	counterLabel.BackgroundTransparency = 1
+	counterLabel.Font = F.SUBTITLE
+	counterLabel.TextSize = 11
+	counterLabel.TextColor3 = C.TEXT_PRIMARY
+	counterLabel.TextXAlignment = Enum.TextXAlignment.Left
+	counterLabel.Text = "Sua oferta (Moedas)"
+	counterLabel.ZIndex = 12
+	counterLabel.Parent = rightCol
+
 	local counterRow = Instance.new("Frame")
 	counterRow.BackgroundTransparency = 1
-	counterRow.Position = UDim2.new(0, 22, 0, 318)
-	counterRow.Size = UDim2.new(1, -44, 0, 38)
+	counterRow.Position = UDim2.new(0, 0, 0, 266)
+	counterRow.Size = UDim2.new(1, 0, 0, 36)
 	counterRow.ZIndex = 12
-	counterRow.Parent = card
+	counterRow.Parent = rightCol
 
 	local counterBox = Instance.new("TextBox")
-	counterBox.Size = UDim2.new(0, 172, 1, 0)
-	counterBox.BackgroundColor3 = Color3.fromRGB(34, 39, 53)
-	counterBox.TextColor3 = Color3.fromRGB(255, 255, 255)
-	counterBox.PlaceholderColor3 = Color3.fromRGB(142, 152, 176)
-	counterBox.PlaceholderText = "Sua oferta ($)"
+	counterBox.Name = "OfferInputBox"
+	counterBox.Size = UDim2.new(0.36, -4, 1, 0)
+	counterBox.BackgroundColor3 = C.CARD_INNER
+	counterBox.TextColor3 = C.TEXT_PRIMARY
+	counterBox.PlaceholderColor3 = C.TEXT_MUTED
+	counterBox.PlaceholderText = "Digite o valor"
 	counterBox.Text = ""
-	counterBox.Font = Enum.Font.GothamBlack
-	counterBox.TextSize = 15
+	counterBox.Font = F.NUMBER
+	counterBox.TextSize = 14
 	counterBox.ClearTextOnFocus = false
 	counterBox.BorderSizePixel = 0
-	counterBox.ZIndex = 12
+	counterBox.ZIndex = 13
 	counterBox.Parent = counterRow
-	addCorner(counterBox, 8)
-	addStroke(counterBox, Color3.fromRGB(82, 134, 220), 1.4, 0.35)
+	UITheme.addCorner(counterBox, R.BUTTON)
+	UITheme.addStroke(counterBox, C.GOLD_FRAME, 1.8, 0)
 
-	local function fillDiscount(discount: number)
-		if not currentOffer then
-			return
-		end
-		local ref = currentOffer.lastNpcCounter or currentOffer.askingPrice
-		local suggested = math.max(1, math.floor(ref * (1 - discount) + 0.5))
-		counterBox.Text = tostring(suggested)
-	end
+	local stepUpBtn = UITheme.createBeveledButton(counterRow, "StepUpBtn", "▲", UDim2.new(0, 32, 1, 0), UDim2.new(0.36, 2, 0, 0), C.BTN_ACCEPT, 13, 13, trackConn)
+	local stepDownBtn = UITheme.createBeveledButton(counterRow, "StepDownBtn", "▼", UDim2.new(0, 32, 1, 0), UDim2.new(0.36, 38, 0, 0), C.BTN_REJECT, 13, 13, trackConn)
+	local sendCounterBtn = UITheme.createBeveledButton(counterRow, "SendCounterBtn", "Enviar Contraproposta", UDim2.new(0.64, -76, 1, 0), UDim2.new(0.36, 76, 0, 0), C.BTN_COUNTER, 13, 13, trackConn)
 
-	local pct30 = makeButton(counterRow, "-30%", UDim2.new(0, 58, 1, 0), UDim2.new(0, 180, 0, 0), Color3.fromRGB(48, 56, 76), 12, 8)
-	pct30.ZIndex = 12
-	local pct20 = makeButton(counterRow, "-20%", UDim2.new(0, 58, 1, 0), UDim2.new(0, 244, 0, 0), Color3.fromRGB(48, 56, 76), 12, 8)
-	pct20.ZIndex = 12
-	local pct10 = makeButton(counterRow, "-10%", UDim2.new(0, 58, 1, 0), UDim2.new(0, 308, 0, 0), Color3.fromRGB(48, 56, 76), 12, 8)
-	pct10.ZIndex = 12
+	-- Botões finais lado a lado: Aceitar / Recusar
+	local actionRow = Instance.new("Frame")
+	actionRow.BackgroundTransparency = 1
+	actionRow.Position = UDim2.new(0, 0, 0, 310)
+	actionRow.Size = UDim2.new(1, 0, 0, 38)
+	actionRow.ZIndex = 12
+	actionRow.Parent = rightCol
 
-	local counterBtn = makeButton(counterRow, "Enviar Contraproposta", UDim2.new(0, 228, 1, 0), UDim2.new(0, 376, 0, 0), Color3.fromRGB(56, 128, 232), 14, 8)
-	counterBtn.ZIndex = 12
+	local acceptBtn = UITheme.createBeveledButton(actionRow, "AcceptBtn", "Aceitar Proposta", UDim2.new(0.5, -4, 1, 0), UDim2.new(0, 0, 0, 0), C.BTN_ACCEPT, 14, 13, trackConn)
+	local rejectBtn = UITheme.createBeveledButton(actionRow, "RejectBtn", "Recusar Cliente", UDim2.new(0.5, -4, 1, 0), UDim2.new(0.5, 4, 0, 0), C.BTN_REJECT, 14, 13, trackConn)
 
-	janitor:add(pct30.Activated:Connect(function() fillDiscount(0.30) end))
-	janitor:add(pct20.Activated:Connect(function() fillDiscount(0.20) end))
-	janitor:add(pct10.Activated:Connect(function() fillDiscount(0.10) end))
+	-- Histórico compacto das ofertas
+	local historyBox = Instance.new("ScrollingFrame")
+	historyBox.Name = "OfferHistoryList"
+	historyBox.Position = UDim2.new(0, 0, 0, 356)
+	historyBox.Size = UDim2.new(1, 0, 1, -356)
+	historyBox.BackgroundColor3 = C.CARD_INNER
+	historyBox.BorderSizePixel = 0
+	historyBox.ScrollBarThickness = 4
+	historyBox.ScrollBarImageColor3 = C.BRONZE_DARK
+	historyBox.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	historyBox.CanvasSize = UDim2.new(0, 0, 0, 0)
+	historyBox.ZIndex = 12
+	historyBox.Parent = rightCol
+	UITheme.addCorner(historyBox, R.PILL)
+	UITheme.addStroke(historyBox, C.INNER_BORDER, 1.2, 0.25)
+	local histLayout = Instance.new("UIListLayout")
+	histLayout.Padding = UDim.new(0, 2)
+	histLayout.Parent = historyBox
+	local histPad = Instance.new("UIPadding")
+	histPad.PaddingLeft = UDim.new(0, 8)
+	histPad.PaddingRight = UDim.new(0, 8)
+	histPad.PaddingTop = UDim.new(0, 4)
+	histPad.PaddingBottom = UDim.new(0, 4)
+	histPad.Parent = historyBox
 
-	-- Ações principais (Aceitar / Recusar)
-	local actionsRow = Instance.new("Frame")
-	actionsRow.BackgroundTransparency = 1
-	actionsRow.Position = UDim2.new(0, 22, 0, 364)
-	actionsRow.Size = UDim2.new(1, -44, 0, 38)
-	actionsRow.ZIndex = 12
-	actionsRow.Parent = card
+	-- Botão Fechar centralizado na base
+	local closeBtn = UITheme.createBeveledButton(
+		dealWindow,
+		"CloseButton",
+		"✕  FECHAR",
+		UDim2.new(0, 168, 0, 38),
+		UDim2.new(0.5, -84, 1, -44),
+		C.BTN_REJECT,
+		15,
+		16,
+		trackConn
+	)
 
-	local acceptBtn = makeButton(actionsRow, "Aceitar Proposta", UDim2.new(0, 388, 1, 0), UDim2.new(0, 0, 0, 0), Color3.fromRGB(42, 174, 106), 15, 9)
-	acceptBtn.ZIndex = 12
-	local rejectBtn = makeButton(actionsRow, "Recusar Cliente", UDim2.new(0, 206, 1, 0), UDim2.new(0, 398, 0, 0), Color3.fromRGB(196, 68, 72), 14, 9)
-	rejectBtn.ZIndex = 12
-
-	-- ===== DRAWER (Estoque / Melhorias) =====
+	-- ===== DRAWER (Estoque / Melhorias no mesmo tema!) =====
 	local drawer = Instance.new("Frame")
+	drawer.Name = "SideDrawer"
 	drawer.AnchorPoint = Vector2.new(1, 0)
-	drawer.Position = UDim2.new(1, -20, 0, 62)
-	drawer.Size = UDim2.new(0, 368, 0, 290)
-	drawer.BackgroundColor3 = Color3.fromRGB(22, 25, 34)
-	drawer.BackgroundTransparency = 0.06
-	drawer.BorderSizePixel = 0
+	drawer.Position = UDim2.new(1, -18, 0, 56)
+	drawer.Size = UDim2.new(0, 372, 0, 290)
 	drawer.Visible = false
 	drawer.ZIndex = 20
+	UITheme.applyPanelStyle(drawer, C.PANEL_BG, C.PANEL_BG_ALT, C.GOLD_FRAME, R.PANEL, 2.2)
 	drawer.Parent = screenGui
-	addCorner(drawer, 10)
-	addStroke(drawer, Color3.fromRGB(85, 96, 128), 1.5, 0.3)
 
 	local drawerTitle = Instance.new("TextLabel")
 	drawerTitle.BackgroundTransparency = 1
 	drawerTitle.Position = UDim2.new(0, 12, 0, 8)
 	drawerTitle.Size = UDim2.new(1, -24, 0, 22)
-	drawerTitle.Font = Enum.Font.GothamBlack
+	drawerTitle.Font = F.TITLE
 	drawerTitle.TextSize = 15
-	drawerTitle.TextColor3 = Color3.fromRGB(255, 255, 255)
+	drawerTitle.TextColor3 = C.TEXT_PRIMARY
 	drawerTitle.TextXAlignment = Enum.TextXAlignment.Left
 	drawerTitle.ZIndex = 21
 	drawerTitle.Parent = drawer
@@ -581,6 +768,7 @@ local function buildUi(playerGui: PlayerGui)
 	scroll.BackgroundTransparency = 1
 	scroll.BorderSizePixel = 0
 	scroll.ScrollBarThickness = 5
+	scroll.ScrollBarImageColor3 = C.BRONZE_DARK
 	scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
 	scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
 	scroll.ZIndex = 21
@@ -591,24 +779,22 @@ local function buildUi(playerGui: PlayerGui)
 
 	-- ===== MODAL RESUMO DO DIA =====
 	local summaryModal = Instance.new("Frame")
+	summaryModal.Name = "SummaryModal"
 	summaryModal.AnchorPoint = Vector2.new(0.5, 0.5)
-	summaryModal.Position = UDim2.new(0.5, 0, 0.45, 0)
-	summaryModal.Size = UDim2.new(0, 360, 0, 240)
-	summaryModal.BackgroundColor3 = Color3.fromRGB(24, 28, 40)
-	summaryModal.BorderSizePixel = 0
+	summaryModal.Position = UDim2.fromScale(0.5, 0.48)
+	summaryModal.Size = UDim2.new(0, 380, 0, 260)
 	summaryModal.Visible = false
 	summaryModal.ZIndex = 30
+	UITheme.applyPanelStyle(summaryModal, C.PANEL_BG, C.PANEL_BG_ALT, C.GOLD_FRAME, R.WINDOW, 3)
 	summaryModal.Parent = screenGui
-	addCorner(summaryModal, 12)
-	addStroke(summaryModal, Color3.fromRGB(235, 195, 85), 2)
 
 	local summaryTitle = Instance.new("TextLabel")
 	summaryTitle.BackgroundTransparency = 1
 	summaryTitle.Position = UDim2.new(0, 16, 0, 12)
 	summaryTitle.Size = UDim2.new(1, -32, 0, 26)
-	summaryTitle.Font = Enum.Font.GothamBlack
+	summaryTitle.Font = F.TITLE
 	summaryTitle.TextSize = 18
-	summaryTitle.TextColor3 = Color3.fromRGB(255, 220, 100)
+	summaryTitle.TextColor3 = C.TEXT_PRIMARY
 	summaryTitle.Text = "Resumo do Dia"
 	summaryTitle.ZIndex = 31
 	summaryTitle.Parent = summaryModal
@@ -616,20 +802,86 @@ local function buildUi(playerGui: PlayerGui)
 	local summaryBody = Instance.new("TextLabel")
 	summaryBody.BackgroundTransparency = 1
 	summaryBody.Position = UDim2.new(0, 18, 0, 44)
-	summaryBody.Size = UDim2.new(1, -36, 0, 138)
-	summaryBody.Font = Enum.Font.Gotham
+	summaryBody.Size = UDim2.new(1, -36, 0, 152)
+	summaryBody.Font = F.BODY
 	summaryBody.TextSize = 14
-	summaryBody.TextColor3 = Color3.fromRGB(235, 240, 250)
+	summaryBody.TextColor3 = C.TEXT_PRIMARY
 	summaryBody.TextXAlignment = Enum.TextXAlignment.Left
 	summaryBody.TextYAlignment = Enum.TextYAlignment.Top
 	summaryBody.ZIndex = 31
 	summaryBody.Parent = summaryModal
 
-	local summaryClose = makeButton(summaryModal, "Continuar", UDim2.new(0, 140, 0, 32), UDim2.new(0.5, -70, 1, -44), Color3.fromRGB(52, 168, 108), 13, 8)
-	summaryClose.ZIndex = 31
+	local summaryClose = UITheme.createBeveledButton(summaryModal, "SummaryClose", "Continuar", UDim2.new(0, 148, 0, 34), UDim2.new(0.5, -74, 1, -46), C.BTN_ACCEPT, 13, 31, trackConn)
 	janitor:add(summaryClose.Activated:Connect(function()
 		summaryModal.Visible = false
 	end))
+
+	-- ===== HELPERS DE INTERAÇÃO E ANIMAÇÃO =====
+	local function setActionsEnabled(enabled: boolean)
+		actionsLocked = not enabled
+		sendCounterBtn.Active = enabled
+		acceptBtn.Active = enabled
+		rejectBtn.Active = enabled
+		apprenticeBtn.Active = enabled and not (currentOffer and currentOffer.expertUsed)
+		stepUpBtn.Active = enabled
+		stepDownBtn.Active = enabled
+		local alpha = enabled and 0 or 0.45
+		sendCounterBtn.TextTransparency = alpha
+		acceptBtn.TextTransparency = alpha
+		rejectBtn.TextTransparency = alpha
+		apprenticeBtn.TextTransparency = apprenticeBtn.Active and 0 or 0.45
+	end
+
+	local function playDialogueTypewriter(text: string, delayBefore: number)
+		dialogueToken += 1
+		local myToken = dialogueToken
+		lastDialogueShown = text
+		task.spawn(function()
+			if delayBefore > 0 then
+				dialogueLabel.Text = "..."
+				setActionsEnabled(false)
+				task.wait(delayBefore)
+				if myToken ~= dialogueToken then
+					return
+				end
+			end
+			local full = string.format('"%s"', text)
+			local len = utf8.len(full) or #full
+			for i = 1, len do
+				if myToken ~= dialogueToken then
+					return
+				end
+				local byteEnd = utf8.offset(full, i + 1)
+				dialogueLabel.Text = byteEnd and string.sub(full, 1, byteEnd - 1) or full
+				task.wait(T.TYPEWRITER_CHAR_DELAY)
+			end
+			setActionsEnabled(true)
+		end)
+	end
+
+	local function refreshHistory(entries: { OfferHistoryEntry }?)
+		for _, child in ipairs(historyBox:GetChildren()) do
+			if child:IsA("TextLabel") then
+				child:Destroy()
+			end
+		end
+		if not entries or #entries == 0 then
+			return
+		end
+		for i = #entries, math.max(1, #entries - 5), -1 do
+			local e = entries[i]
+			local row = Instance.new("TextLabel")
+			row.Size = UDim2.new(1, 0, 0, 16)
+			row.BackgroundTransparency = 1
+			row.Font = F.BODY
+			row.TextSize = 11
+			row.TextXAlignment = Enum.TextXAlignment.Left
+			row.TextColor3 = e.speaker == "Player" and C.BTN_COUNTER or C.TEXT_PRIMARY
+			row.Text = string.format("%s: %s", e.speaker == "Player" and "Você" or "Cliente", formatCoins(e.amount))
+			row.ZIndex = 13
+			row.Parent = historyBox
+		end
+	end
 
 	local function refreshTop()
 		if not currentState then
@@ -637,7 +889,7 @@ local function buildUi(playerGui: PlayerGui)
 		end
 		topLabel.Text = string.format(
 			"%s  |  Rep: %d  |  Dia %d  |  Estoque: %d/%d",
-			formatMoney(currentState.money or 0),
+			formatCoins(currentState.money or 0),
 			currentState.reputation or 0,
 			currentState.day or 1,
 			currentState.stock and #currentState.stock or 0,
@@ -645,89 +897,104 @@ local function buildUi(playerGui: PlayerGui)
 		)
 	end
 
-	local function setCardVisible(visible: boolean, animatePop: boolean)
-		offerBackdrop.Visible = visible
-		card.Visible = visible
-		if visible and animatePop then
-			cardScale.Scale = 0.92
-			TweenService:Create(cardScale, TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
-		end
-	end
-
 	local function refreshOffer()
-		if not currentOffer or not isBehindCounter then
-			setCardVisible(false, false)
+		local shouldShow = currentOffer ~= nil and isBehindCounter and manuallyClosedOfferId ~= (currentOffer and currentOffer.negotiationId)
+		if not shouldShow or not currentOffer then
+			offerBackdrop.Visible = false
+			dealWindow.Visible = false
 			if currentOffer and not isBehindCounter then
 				feedbackLabel.Text = "  Cliente esperando no balcão! Volte para a zona verde para negociar."
-				feedbackLabel.TextColor3 = Color3.fromRGB(255, 214, 128)
+				feedbackLabel.TextColor3 = C.TEXT_GOLD
 			end
 			return
 		end
 
-		local isNewPresentation = lastAnimatedOfferId ~= currentOffer.negotiationId or not card.Visible
+		local isNew = lastAnimatedOfferId ~= currentOffer.negotiationId or not dealWindow.Visible
 		lastAnimatedOfferId = currentOffer.negotiationId
-		setCardVisible(true, isNewPresentation)
+		offerBackdrop.Visible = true
+		dealWindow.Visible = true
+		if isNew then
+			winScale.Scale = 0.92
+			TweenService:Create(winScale, TweenInfo.new(T.POP_IN, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+		end
 
 		local condInfo = CONDITION_META[currentOffer.condition] or CONDITION_META.Worn
 		local catLabel = CATEGORY_LABELS[currentOffer.category] or currentOffer.category
+		local ask = currentOffer.lastNpcCounter or currentOffer.askingPrice
 
-		itemTitle.Text = currentOffer.itemName
-		conditionPill.Text = condInfo.label
-		conditionPill.BackgroundColor3 = condInfo.color
-		conditionPill.TextColor3 = currentOffer.condition == "Worn" and Color3.fromRGB(24, 20, 12) or Color3.fromRGB(255, 255, 255)
-		categoryPill.Text = catLabel
+		itemNameLabel.Text = string.upper(currentOffer.itemName)
+		itemDescLabel.Text = currentOffer.description
+		statAskedVal.Text = formatCoins(ask)
+		statCondVal.Text = condInfo.label
+		statCondVal.TextColor3 = condInfo.color
 
-		-- v0.6 Seção 4.9 / 4.14: cor de raridade só aparece DEPOIS da avaliação
+		-- Ícone por categoria (substituível por ImageLabel 2D quando arte final estiver pronta)
+		local glyphByCat: { [ItemCategory]: string } = {
+			Antiques = "🏺",
+			Electronics = "📻",
+			Jewelry = "💍",
+			Art = "🖼️",
+			Collectibles = "🪙",
+		}
+		itemIconGlyph.Text = glyphByCat[currentOffer.category] or "📦"
+
+		-- Raridade e cores SOMENTE após avaliação do especialista (Seção 4.9 / 4.14)
 		if currentOffer.expertReport then
-			local rarityInfo = RARITY_META[currentOffer.rarity] or RARITY_META.Common
-			rarityAccent.BackgroundColor3 = rarityInfo.color
-			cardStroke.Color = rarityInfo.color:Lerp(Color3.fromRGB(110, 122, 154), 0.55)
-			rarityPill.Text = rarityInfo.label
-			rarityPill.BackgroundColor3 = rarityInfo.color
-			rarityPill.TextColor3 = currentOffer.rarity == "Legendary" and Color3.fromRGB(26, 22, 12) or Color3.fromRGB(255, 255, 255)
+			local rar = RARITY_META[currentOffer.rarity] or RARITY_META.Common
+			statStatusVal.Text = string.format("%s\n(%s)", catLabel, rar.label)
+			statStatusVal.TextColor3 = rar.color
+			if itemFrameStroke then
+				itemFrameStroke.Color = rar.color
+			end
 		else
-			rarityAccent.BackgroundColor3 = Color3.fromRGB(120, 130, 154)
-			cardStroke.Color = Color3.fromRGB(98, 110, 140)
-			rarityPill.Text = "NÃO AVALIADO"
-			rarityPill.BackgroundColor3 = Color3.fromRGB(58, 64, 80)
-			rarityPill.TextColor3 = Color3.fromRGB(205, 212, 228)
+			statStatusVal.Text = string.format("%s\n(Não avaliado)", catLabel)
+			statStatusVal.TextColor3 = C.TEXT_MUTED
+			if itemFrameStroke then
+				itemFrameStroke.Color = C.BRONZE_DARK
+			end
 		end
 
-		local ask = currentOffer.lastNpcCounter or currentOffer.askingPrice
-		priceTagCaption.Text = currentOffer.lastNpcCounter and "CONTRAPROPOSTA" or "PEDIDO DO CLIENTE"
-		askLabel.Text = formatMoney(ask)
-		descLabel.Text = currentOffer.description
+		-- Cliente: APENAS nome (NUNCA rótulo da personalidade!)
+		clientNameLabel.Text = currentOffer.npcName
+		queueText.Text = string.format("Fila: %d", currentOffer.queueCount or 0)
 
-		-- v0.6: nunca exibir rótulo da personalidade nem limite de rodadas
-		npcNameLabel.Text = currentOffer.npcName
-		dialogueLabel.Text = string.format('"%s"', currentOffer.dialogue)
+		-- Diálogo com pausa de 1,2 s nas respostas do NPC (letra a letra)
+		if currentOffer.dialogue ~= lastDialogueShown or isNew then
+			local pause = (not isNew and currentOffer.dialogue ~= "") and T.NPC_RESPONSE_PAUSE_SECONDS or 0
+			playDialogueTypewriter(currentOffer.dialogue, pause)
+		end
 
-		-- v0.6: barra de paciência em 4 faixas (verde, amarela, vermelha, vazia), sem número
-		local tolRatio = math.clamp(currentOffer.tolerance / math.max(1, currentOffer.maxTolerance), 0, 1)
-		local tolColor = tolRatio > 0.55 and Color3.fromRGB(76, 208, 122)
-			or (tolRatio > 0.25 and Color3.fromRGB(240, 186, 62)
-			or (tolRatio > 0.02 and Color3.fromRGB(228, 72, 72) or Color3.fromRGB(80, 32, 32)))
-		TweenService:Create(tolFill, TweenInfo.new(0.24, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-			Size = UDim2.new(tolRatio, 0, 1, 0),
-			BackgroundColor3 = tolColor,
+		-- Barra de paciência em 4 faixas visuais (SEM número/%)
+		local ratio = math.clamp(currentOffer.tolerance / math.max(1, currentOffer.maxTolerance), 0, 1)
+		local barColor = ratio > 0.55 and C.PATIENCE_GREEN
+			or (ratio > 0.25 and C.PATIENCE_YELLOW
+			or (ratio > 0.02 and C.PATIENCE_RED or C.PATIENCE_EMPTY))
+		TweenService:Create(patienceFill, TweenInfo.new(T.BAR, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Size = UDim2.fromScale(ratio, 1),
+			BackgroundColor3 = barColor,
 		}):Play()
 
+		-- Parecer do especialista
 		if currentOffer.expertReport then
 			local r = currentOffer.expertReport
-			local verdictInfo = VERDICT_META[r.verdict] or VERDICT_META.Inconclusive
-			reportLabel.Text = string.format(
-				"%s: %s–%s  •  %s — %s",
+			local vm = VERDICT_META[r.verdict] or VERDICT_META.Inconclusive
+			expertStatusLabel.Text = string.format(
+				"%s: %s–%s Moedas • %s",
 				r.expertName,
-				formatMoney(r.estimatedLow),
-				formatMoney(r.estimatedHigh),
-				verdictInfo.label,
-				r.notes
+				formatShortNumber(r.estimatedLow),
+				formatShortNumber(r.estimatedHigh),
+				vm.label
 			)
-			reportLabel.TextColor3 = verdictInfo.color
+			expertStatusLabel.TextColor3 = vm.color
 		else
-			reportLabel.Text = "Especialista: ainda não avaliado (chamar reduz a paciência)"
-			reportLabel.TextColor3 = Color3.fromRGB(172, 214, 255)
+			expertStatusLabel.Text = "Especialista: aguardando avaliação"
+			expertStatusLabel.TextColor3 = C.TEXT_GOLD
 		end
+
+		local serverLocked = currentOffer.negotiationState == "NPCResponding"
+			or currentOffer.negotiationState == "ExpertAnalyzing"
+		setActionsEnabled(not serverLocked)
+		refreshHistory(currentOffer.offerHistory)
 	end
 
 	local function renderDrawer()
@@ -748,9 +1015,9 @@ local function buildUi(playerGui: PlayerGui)
 				local empty = Instance.new("TextLabel")
 				empty.BackgroundTransparency = 1
 				empty.Size = UDim2.new(1, -6, 0, 28)
-				empty.Font = Enum.Font.Gotham
+				empty.Font = F.BODY
 				empty.TextSize = 13
-				empty.TextColor3 = Color3.fromRGB(185, 195, 210)
+				empty.TextColor3 = C.TEXT_MUTED
 				empty.Text = "Nenhum item no estoque ainda."
 				empty.ZIndex = 22
 				empty.Parent = scroll
@@ -758,9 +1025,8 @@ local function buildUi(playerGui: PlayerGui)
 				for _, item in ipairs(stock) do
 					local condInfo = CONDITION_META[item.condition]
 					local condLabel = condInfo and condInfo.label or item.condition
-					local txt = string.format("Vender: %s (%s) — Pago %s", item.itemName, condLabel, formatMoney(item.paidPrice))
-					local btn = makeButton(scroll, txt, UDim2.new(1, -6, 0, 32), UDim2.new(), Color3.fromRGB(52, 138, 92), 12, 7)
-					btn.ZIndex = 22
+					local txt = string.format("Vender: %s (%s) — Pago %s", item.itemName, condLabel, formatCoins(item.paidPrice))
+					local btn = UITheme.createBeveledButton(scroll, "StockItem_" .. item.uid, txt, UDim2.new(1, -6, 0, 32), UDim2.new(), C.BTN_ACCEPT, 12, 22)
 					btn.Activated:Connect(function()
 						PawnShopController.sellStockItem(item.uid)
 					end)
@@ -771,17 +1037,17 @@ local function buildUi(playerGui: PlayerGui)
 			for id, def in pairs(Progression.UPGRADES) do
 				local owned = currentState.unlockedUpgrades and currentState.unlockedUpgrades[id] == true
 				local label = owned and ("[COMPRADO] " .. def.name)
-					or string.format("%s (%s | Rep %d)", def.name, formatMoney(def.cost), def.requiredReputation)
-				local btn = makeButton(
+					or string.format("%s (%s | Rep %d)", def.name, formatCoins(def.cost), def.requiredReputation)
+				local btn = UITheme.createBeveledButton(
 					scroll,
+					"Upg_" .. id,
 					label,
 					UDim2.new(1, -6, 0, 34),
 					UDim2.new(),
-					owned and Color3.fromRGB(60, 145, 95) or Color3.fromRGB(128, 86, 208),
+					owned and C.BTN_ACCEPT or C.BTN_EXPERT,
 					12,
-					7
+					22
 				)
-				btn.ZIndex = 22
 				btn.Activated:Connect(function()
 					PawnShopController.buyUpgrade(id)
 				end)
@@ -789,14 +1055,36 @@ local function buildUi(playerGui: PlayerGui)
 		end
 	end
 
+	local function stepOffer(direction: number)
+		if not currentOffer or actionsLocked then
+			return
+		end
+		local ref = currentOffer.lastNpcCounter or currentOffer.askingPrice
+		local raw = string.gsub(counterBox.Text, "[^%d]", "")
+		local currentVal = tonumber(raw) or math.floor(ref * 0.8 + 0.5)
+		local delta = math.max(5, math.floor(ref * 0.05 + 0.5))
+		counterBox.Text = tostring(math.max(1, currentVal + direction * delta))
+	end
+
 	local function submitCounterOffer()
-		local raw = string.gsub(counterBox.Text, "[^%d%.]", "")
+		if actionsLocked then
+			return
+		end
+		local raw = string.gsub(counterBox.Text, "[^%d]", "")
 		local val = tonumber(raw)
 		if val and val > 0 then
 			PawnShopController.counterOffer(val)
 			counterBox.Text = ""
 		end
 	end
+
+	janitor:add(itemPreviewBtn.Activated:Connect(function()
+		isItemZoomed = not isItemZoomed
+		TweenService:Create(itemPreviewScale, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Scale = isItemZoomed and 1.24 or 1.0,
+		}):Play()
+		zoomHint.Text = isItemZoomed and "Clique para afastar" or "Clique na peça para aproximar"
+	end))
 
 	janitor:add(nextBtn.Activated:Connect(PawnShopController.nextCustomer))
 	janitor:add(stockBtn.Activated:Connect(function()
@@ -807,14 +1095,34 @@ local function buildUi(playerGui: PlayerGui)
 		activeDrawer = activeDrawer == "Upgrades" and nil or "Upgrades"
 		renderDrawer()
 	end))
-
-	janitor:add(acceptBtn.Activated:Connect(PawnShopController.acceptOffer))
-	janitor:add(rejectBtn.Activated:Connect(PawnShopController.rejectOffer))
-	janitor:add(counterBtn.Activated:Connect(submitCounterOffer))
+	janitor:add(stepUpBtn.Activated:Connect(function() stepOffer(1) end))
+	janitor:add(stepDownBtn.Activated:Connect(function() stepOffer(-1) end))
+	janitor:add(sendCounterBtn.Activated:Connect(submitCounterOffer))
 	janitor:add(counterBox.FocusLost:Connect(function(enterPressed)
 		if enterPressed then
 			submitCounterOffer()
 		end
+	end))
+	janitor:add(acceptBtn.Activated:Connect(function()
+		if not actionsLocked then
+			PawnShopController.acceptOffer()
+		end
+	end))
+	janitor:add(rejectBtn.Activated:Connect(function()
+		if not actionsLocked then
+			PawnShopController.rejectOffer()
+		end
+	end))
+	janitor:add(apprenticeBtn.Activated:Connect(function()
+		if not actionsLocked and currentOffer and not currentOffer.expertUsed then
+			PawnShopController.callExpert("apprentice")
+		end
+	end))
+	janitor:add(closeBtn.Activated:Connect(function()
+		if currentOffer then
+			manuallyClosedOfferId = currentOffer.negotiationId
+		end
+		refreshOffer()
 	end))
 
 	janitor:add(Remotes.getEvent("PawnDataUpdated").OnClientEvent:Connect(function(data)
@@ -826,19 +1134,25 @@ local function buildUi(playerGui: PlayerGui)
 	end))
 	janitor:add(Remotes.getEvent("PawnOfferUpdated").OnClientEvent:Connect(function(offer: PublicOfferView)
 		currentOffer = offer
+		manuallyClosedOfferId = nil
 		refreshOffer()
 	end))
 	janitor:add(Remotes.getEvent("PawnClockUpdated").OnClientEvent:Connect(function() end))
 	janitor:add(Remotes.getEvent("PawnOfferClosed").OnClientEvent:Connect(function(reason: string)
+		dialogueToken += 1
 		currentOffer = nil
+		manuallyClosedOfferId = nil
 		lastAnimatedOfferId = nil
+		lastDialogueShown = ""
+		isItemZoomed = false
+		itemPreviewScale.Scale = 1
 		refreshOffer()
 		feedbackLabel.Text = "  " .. reason
-		feedbackLabel.TextColor3 = Color3.fromRGB(225, 235, 250)
+		feedbackLabel.TextColor3 = C.TEXT_ON_DARK
 	end))
 	janitor:add(Remotes.getEvent("PawnFeedback").OnClientEvent:Connect(function(ok: boolean, message: string)
 		feedbackLabel.Text = "  " .. message
-		feedbackLabel.TextColor3 = ok and Color3.fromRGB(165, 255, 190) or Color3.fromRGB(255, 155, 150)
+		feedbackLabel.TextColor3 = ok and C.VERDICT_AUTH or C.VERDICT_FAKE
 	end))
 	janitor:add(Remotes.getEvent("PawnDaySummary").OnClientEvent:Connect(function(s: DaySummary)
 		summaryTitle.Text = string.format("Resumo do Dia %d", s.day)
@@ -846,18 +1160,19 @@ local function buildUi(playerGui: PlayerGui)
 			"Negócios fechados: %d\nClientes perdidos: %d\nGasto em compras: %s\nRecebido em vendas: %s\nMultas: %s\nAluguel pago: %s\n\nLucro líquido: %s\nMeta (%s): %s",
 			s.dealsClosed,
 			s.dealsLost,
-			formatMoney(s.spentOnBuying),
-			formatMoney(s.earnedFromSales),
-			formatMoney(s.finesPaid),
-			formatMoney(s.rentPaid),
-			formatMoney(s.netProfit),
-			formatMoney(s.goalAmount),
+			formatCoins(s.spentOnBuying),
+			formatCoins(s.earnedFromSales),
+			formatCoins(s.finesPaid),
+			formatCoins(s.rentPaid),
+			formatCoins(s.netProfit),
+			formatCoins(s.goalAmount),
 			s.goalMet and "ATINGIDA!" or "Não atingida"
 		)
 		summaryModal.Visible = true
 	end))
 
-	-- Monitora se o jogador está atrás do balcão para exibir/ocultar o cartão de proposta
+	screenGui.Parent = playerGui
+
 	task.spawn(function()
 		while screenGui.Parent do
 			local behindNow = checkBehindCounter()
@@ -876,7 +1191,7 @@ end
 function PawnShopGuiController.Start()
 	local playerGui = Players.LocalPlayer:WaitForChild("PlayerGui") :: PlayerGui
 	buildUi(playerGui)
-	Logger.info(SCOPE, "PawnShopGuiController iniciado.")
+	Logger.info(SCOPE, "PawnShopGuiController iniciado (tema pergaminho + dourado v0.7).")
 end
 
 return PawnShopGuiController

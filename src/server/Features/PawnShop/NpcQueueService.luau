@@ -509,6 +509,11 @@ function NpcQueueService.clearSpeechBubble(player: Player)
 	end
 end
 
+function NpcQueueService.getQueueCount(player: Player): number
+	local q = queueByUserId[player.UserId]
+	return q and #q or 0
+end
+
 -- Cliente atual sai andando para a calçada e a fila avança.
 function NpcQueueService.dismissNpcForPlayer(player: Player)
 	local ped = activeCustomerByUserId[player.UserId]

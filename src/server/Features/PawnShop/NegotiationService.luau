@@ -26,6 +26,9 @@ type PublicOfferView = PawnShopTypes.PublicOfferView
 type ServerGeneratedItem = PawnShopTypes.ServerGeneratedItem
 type ExpertReport = PawnShopTypes.ExpertReport
 
+type OfferHistoryEntry = PawnShopTypes.OfferHistoryEntry
+type NegotiationState = PawnShopTypes.NegotiationState
+
 type ActiveNegotiation = {
 	negotiationId: string,
 	item: ServerGeneratedItem,
@@ -42,6 +45,8 @@ type ActiveNegotiation = {
 	hasArrived: boolean,
 	awaySeconds: number,
 	lastDialogue: string,
+	negotiationState: NegotiationState,
+	offerHistory: { OfferHistoryEntry },
 }
 
 local SCOPE = "NegotiationService"
@@ -104,7 +109,7 @@ local function sendFeedback(player: Player, ok: boolean, message: string)
 end
 
 -- Converte o estado interno em PublicOfferView (NUNCA inclui realValue, isAuthentic ou minAcceptPrice!).
-local function toPublicView(neg: ActiveNegotiation, dialogue: string): PublicOfferView
+local function toPublicView(player: Player, neg: ActiveNegotiation, dialogue: string): PublicOfferView
 	local def = Items[neg.item.itemId]
 	return {
 		negotiationId = neg.negotiationId,
@@ -126,6 +131,10 @@ local function toPublicView(neg: ActiveNegotiation, dialogue: string): PublicOff
 		maxRounds = NegotiationConfig.MAX_ROUNDS,
 		expertUsed = neg.expertUsed,
 		expertReport = neg.expertReport,
+		negotiationState = neg.negotiationState,
+		isFinalWarning = neg.tolerance <= math.max(20, neg.maxTolerance * 0.2),
+		queueCount = NpcQueueService.getQueueCount(player),
+		offerHistory = table.clone(neg.offerHistory),
 	}
 end
 
@@ -133,7 +142,7 @@ local function pushOffer(player: Player, neg: ActiveNegotiation, dialogue: strin
 	neg.lastDialogue = dialogue
 	NpcQueueService.showSpeechBubble(player, dialogue, 6.5)
 	if offerEvent then
-		offerEvent:FireClient(player, toPublicView(neg, dialogue))
+		offerEvent:FireClient(player, toPublicView(player, neg, dialogue))
 	end
 end
 
@@ -186,6 +195,8 @@ function NegotiationService.startNextCustomer(player: Player)
 		hasArrived = false,
 		awaySeconds = 0,
 		lastDialogue = pickLine(personality.dialogues.greeting),
+		negotiationState = "Negotiating",
+		offerHistory = { { speaker = "Npc", amount = askingPrice } },
 	}
 
 	activeByUserId[player.UserId] = neg
@@ -252,6 +263,7 @@ local function handleCounter(player: Player, offerAmount: unknown)
 
 	local offer = math.floor(offerAmount :: number)
 	local currentAsk = neg.lastNpcCounter or neg.askingPrice
+	table.insert(neg.offerHistory, { speaker = "Player", amount = offer })
 
 	-- Se o jogador oferece >= pedido atual, fecha na hora
 	if offer >= currentAsk then
@@ -289,6 +301,7 @@ local function handleCounter(player: Player, offerAmount: unknown)
 
 	local nextCounter = NegotiationMath.computeNpcCounter(currentAsk, neg.minAcceptPrice, offer)
 	neg.lastNpcCounter = nextCounter
+	table.insert(neg.offerHistory, { speaker = "Npc", amount = nextCounter })
 	local line = tone == "offensive" and pickLine(neg.personality.dialogues.lowball)
 		or pickLine(neg.personality.dialogues.counter)
 	pushOffer(player, neg, line)

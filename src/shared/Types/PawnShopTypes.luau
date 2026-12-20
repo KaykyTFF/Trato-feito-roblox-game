@@ -32,6 +32,13 @@ export type ServerGeneratedItem = {
 	eventTag: EventId?,
 }
 
+export type OfferHistoryEntry = {
+	speaker: "Player" | "Npc",
+	amount: number,
+}
+
+export type NegotiationState = "Negotiating" | "NPCResponding" | "ExpertAnalyzing" | "Paused"
+
 -- Visão pública segura enviada ao cliente durante a negociação.
 export type PublicOfferView = {
 	negotiationId: string,
@@ -53,6 +60,10 @@ export type PublicOfferView = {
 	maxRounds: number,
 	expertUsed: boolean,
 	expertReport: ExpertReport?,
+	negotiationState: NegotiationState?,
+	isFinalWarning: boolean?,
+	queueCount: number?,
+	offerHistory: { OfferHistoryEntry }?,
 }
 
 export type PersonalityDefinition = {
