@@ -26,6 +26,25 @@ local janitor = Janitor.new()
 local currentState: any = nil
 local currentOffer: PublicOfferView? = nil
 local activeDrawer: "Stock" | "Upgrades" | nil = nil
+local isBehindCounter = false
+
+local function checkBehindCounter(): boolean
+	local player = Players.LocalPlayer
+	local character = player.Character
+	local hrp = character and character:FindFirstChild("HumanoidRootPart")
+	local map = workspace:FindFirstChild("Map")
+	local shop = map and map:FindFirstChild("PlayerPawnShop")
+	local counter = shop and shop:FindFirstChild("Counter")
+	if not hrp or not hrp:IsA("BasePart") or not counter or not counter:IsA("BasePart") then
+		return true -- fallback seguro se o balcão não existir
+	end
+
+	local localPos = counter.CFrame:PointToObjectSpace(hrp.Position)
+	local withinWidth = math.abs(localPos.X) <= (counter.Size.X * 0.5 + 2.5)
+	local behindDepth = localPos.Z <= -0.5 and localPos.Z >= -9.0
+	local sameFloor = math.abs(localPos.Y) <= 8
+	return withinWidth and behindDepth and sameFloor
+end
 
 local function formatMoney(amount: number): string
 	local formatted = string.format("%d", math.floor(amount + 0.5))
@@ -318,8 +337,11 @@ local function buildUi(playerGui: PlayerGui)
 	end
 
 	local function refreshOffer()
-		if not currentOffer then
+		if not currentOffer or not isBehindCounter then
 			card.Visible = false
+			if currentOffer and not isBehindCounter then
+				feedbackLabel.Text = "  Cliente esperando no balcão! Volte atrás do balcão para negociar."
+			end
 			return
 		end
 		card.Visible = true
@@ -436,6 +458,18 @@ local function buildUi(playerGui: PlayerGui)
 		)
 		summaryModal.Visible = true
 	end))
+
+	-- Monitora se o jogador está atrás do balcão para exibir/ocultar o cartão de proposta
+	task.spawn(function()
+		while screenGui.Parent do
+			local behindNow = checkBehindCounter()
+			if behindNow ~= isBehindCounter then
+				isBehindCounter = behindNow
+				refreshOffer()
+			end
+			task.wait(0.15)
+		end
+	end)
 end
 
 function PawnShopGuiController.Init()
