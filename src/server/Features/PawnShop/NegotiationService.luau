@@ -61,6 +61,42 @@ local function pickLine(lines: { string }): string
 	return lines[math.random(1, #lines)]
 end
 
+-- Gera uma fala curta de chegada combinando o item e a personalidade (sem vazar valor real/autenticidade).
+local function buildGreetingBubble(itemName: string, personalityId: PersonalityId): string
+	local templates: { [PersonalityId]: { string } } = {
+		Greedy = {
+			string.format("Trouxe um(a) %s! Isso vale uma fortuna!", itemName),
+			string.format("Esse(a) %s é coisa fina. Não aceito migalhas.", itemName),
+			string.format("Olha só esse(a) %s — quero um preço bem alto!", itemName),
+		},
+		Desperate = {
+			string.format("Preciso vender esse(a) %s rápido... me ajuda?", itemName),
+			string.format("Tô apertado! Leva esse(a) %s hoje, por favor.", itemName),
+			string.format("Aceito conversar bem sobre esse(a) %s!", itemName),
+		},
+		Naive = {
+			string.format("Achei esse(a) %s em casa, quer dar uma olhada?", itemName),
+			string.format("Não entendo muito desse(a) %s, quanto paga?", itemName),
+			string.format("Será que esse(a) %s interessa pra sua loja?", itemName),
+		},
+		Clever = {
+			string.format("Pesquisei bem sobre esse(a) %s antes de vir.", itemName),
+			string.format("Trouxe um(a) %s. Conheço o mercado, vamos negociar.", itemName),
+			string.format("Peça boa: %s. Faz uma oferta justa.", itemName),
+		},
+		Suspicious = {
+			string.format("Trouxe um(a) %s, mas nada de truques comigo.", itemName),
+			string.format("Fala sério sobre esse(a) %s que eu não tenho paciência.", itemName),
+			string.format("Vou mostrar esse(a) %s, mas fica esperto com a oferta.", itemName),
+		},
+	}
+	local list = templates[personalityId]
+	if list and #list > 0 then
+		return pickLine(list)
+	end
+	return string.format("Oi! Quero negociar este(a) %s.", itemName)
+end
+
 local function sendFeedback(player: Player, ok: boolean, message: string)
 	if feedbackEvent then
 		feedbackEvent:FireClient(player, ok, message)
@@ -95,6 +131,7 @@ end
 
 local function pushOffer(player: Player, neg: ActiveNegotiation, dialogue: string)
 	neg.lastDialogue = dialogue
+	NpcQueueService.showSpeechBubble(player, dialogue, 6.5)
 	if offerEvent then
 		offerEvent:FireClient(player, toPublicView(neg, dialogue))
 	end
@@ -153,10 +190,12 @@ function NegotiationService.startNextCustomer(player: Player)
 
 	activeByUserId[player.UserId] = neg
 	-- Só mostra o cartão de proposta e inicia perda de paciência quando o NPC chegar bem na frente do balcão!
+	local greetingBubble = buildGreetingBubble(def and def.name or item.itemId, pId)
 	local npcName = NpcQueueService.spawnNpcForPlayer(player, function()
 		if activeByUserId[player.UserId] == neg then
 			neg.hasArrived = true
-			pushOffer(player, neg, neg.lastDialogue)
+			NpcQueueService.showSpeechBubble(player, greetingBubble, 7.5)
+			pushOffer(player, neg, greetingBubble)
 		end
 	end)
 	neg.npcName = npcName
@@ -272,11 +311,12 @@ local function handleExpert(player: Player, expertId: unknown)
 		return
 	end
 
+	local itemDef = Items[neg.item.itemId]
 	local report, patienceDelta, fled, err = ExpertService.appraise(
 		player,
 		expertId :: string,
 		neg.item,
-		neg.itemDef.rarity,
+		itemDef and itemDef.rarity,
 		neg.personality.id
 	)
 	if fled then

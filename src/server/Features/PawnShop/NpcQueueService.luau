@@ -249,6 +249,30 @@ local function spawnPedestrian(startX: number?, sidewalkZ: number?): Pedestrian?
 	model.Parent = getNpcsFolder()
 	attachWalkAnimation(humanoid)
 
+	-- Nome do NPC acima da cabeça (v0.7 Seção 4.14)
+	local head = model:FindFirstChild("Head")
+	if head and head:IsA("BasePart") then
+		local nameGui = Instance.new("BillboardGui")
+		nameGui.Name = "NpcNameTag"
+		nameGui.Adornee = head
+		nameGui.Size = UDim2.new(0, 140, 0, 26)
+		nameGui.StudsOffset = Vector3.new(0, 2.0, 0)
+		nameGui.MaxDistance = 42
+		nameGui.AlwaysOnTop = false
+		nameGui.Parent = head
+
+		local nameLbl = Instance.new("TextLabel")
+		nameLbl.Size = UDim2.fromScale(1, 1)
+		nameLbl.BackgroundTransparency = 1
+		nameLbl.Font = Enum.Font.GothamBold
+		nameLbl.TextSize = 14
+		nameLbl.TextColor3 = Color3.fromRGB(255, 250, 236)
+		nameLbl.TextStrokeColor3 = Color3.fromRGB(24, 26, 32)
+		nameLbl.TextStrokeTransparency = 0.25
+		nameLbl.Text = npcName
+		nameLbl.Parent = nameGui
+	end
+
 	local ped: Pedestrian = {
 		name = npcName,
 		model = model,
@@ -394,12 +418,104 @@ function NpcQueueService.spawnNpcForPlayer(player: Player, onArrived: (() -> ())
 	return ped.name, ped.model
 end
 
+-- Exibe um balão de fala acima da cabeça do cliente ativo no balcão.
+function NpcQueueService.showSpeechBubble(player: Player, message: string, duration: number?)
+	local ped = activeCustomerByUserId[player.UserId]
+	if not ped or not ped.model.Parent then
+		return
+	end
+	local head = ped.model:FindFirstChild("Head")
+	if not head or not head:IsA("BasePart") then
+		return
+	end
+
+	local old = head:FindFirstChild("NpcSpeechBubble")
+	if old then
+		old:Destroy()
+	end
+
+	local bubbleGui = Instance.new("BillboardGui")
+	bubbleGui.Name = "NpcSpeechBubble"
+	bubbleGui.Adornee = head
+	bubbleGui.Size = UDim2.new(0, 250, 0, 74)
+	bubbleGui.StudsOffset = Vector3.new(0, 4.1, 0)
+	bubbleGui.MaxDistance = 48
+	bubbleGui.AlwaysOnTop = true
+	bubbleGui.Parent = head
+
+	local bg = Instance.new("Frame")
+	bg.Name = "BubbleFrame"
+	bg.Size = UDim2.new(1, -6, 1, -14)
+	bg.Position = UDim2.new(0, 3, 0, 2)
+	bg.BackgroundColor3 = Color3.fromRGB(255, 252, 244)
+	bg.BorderSizePixel = 0
+	bg.Parent = bubbleGui
+
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 12)
+	corner.Parent = bg
+
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = Color3.fromRGB(36, 40, 52)
+	stroke.Thickness = 2
+	stroke.Parent = bg
+
+	local tail = Instance.new("Frame")
+	tail.Name = "Tail"
+	tail.AnchorPoint = Vector2.new(0.5, 0.5)
+	tail.Position = UDim2.new(0.5, 0, 1, -12)
+	tail.Size = UDim2.new(0, 12, 0, 12)
+	tail.Rotation = 45
+	tail.BackgroundColor3 = Color3.fromRGB(255, 252, 244)
+	tail.BorderSizePixel = 0
+	tail.ZIndex = 0
+	tail.Parent = bubbleGui
+
+	local tailStroke = Instance.new("UIStroke")
+	tailStroke.Color = Color3.fromRGB(36, 40, 52)
+	tailStroke.Thickness = 2
+	tailStroke.Parent = tail
+
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.new(1, -18, 1, -10)
+	label.Position = UDim2.new(0, 9, 0, 5)
+	label.BackgroundTransparency = 1
+	label.Font = Enum.Font.GothamMedium
+	label.TextSize = 13
+	label.TextColor3 = Color3.fromRGB(28, 32, 42)
+	label.TextWrapped = true
+	label.TextScaled = false
+	label.Text = message
+	label.ZIndex = 2
+	label.Parent = bg
+
+	local life = math.clamp(duration or 6.5, 2, 18)
+	task.delay(life, function()
+		if bubbleGui.Parent then
+			bubbleGui:Destroy()
+		end
+	end)
+end
+
+function NpcQueueService.clearSpeechBubble(player: Player)
+	local ped = activeCustomerByUserId[player.UserId]
+	if not ped or not ped.model.Parent then
+		return
+	end
+	local head = ped.model:FindFirstChild("Head")
+	local old = head and head:FindFirstChild("NpcSpeechBubble")
+	if old then
+		old:Destroy()
+	end
+end
+
 -- Cliente atual sai andando para a calçada e a fila avança.
 function NpcQueueService.dismissNpcForPlayer(player: Player)
 	local ped = activeCustomerByUserId[player.UserId]
 	if not ped then
 		return
 	end
+	NpcQueueService.clearSpeechBubble(player)
 	activeCustomerByUserId[player.UserId] = nil
 
 	local counterPos = getMainShopCounterPos()
