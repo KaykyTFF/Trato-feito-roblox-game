@@ -53,10 +53,13 @@ local Negotiation = {
 	DAILY_GOAL_PER_DAY = 90,
 	DEALS_PER_DAY_BASE = 5,
 
-	-- Fila natural de clientes na loja
+	-- Fila natural de clientes na loja (spawn sob demanda, zero NPC errante no mapa)
 	CUSTOMER_ARRIVAL_INTERVAL_MIN = 6,
 	CUSTOMER_ARRIVAL_INTERVAL_MAX = 11,
 	NEXT_CUSTOMER_DELAY_SECONDS = 1.2,
+	NPC_SPAWN_OFFSET_X = 16,
+	NPC_DESPAWN_DELAY_SECONDS = 3.5,
+	QUEUE_SLOT_SPACING = 3.8,
 
 	-- Reputação
 	REP_GAIN_FAIR_DEAL = 6,
