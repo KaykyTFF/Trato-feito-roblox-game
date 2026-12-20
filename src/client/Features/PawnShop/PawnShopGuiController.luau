@@ -403,38 +403,6 @@ local function buildUi(playerGui: PlayerGui)
 	npcNameLabel.ZIndex = 12
 	npcNameLabel.Parent = npcBox
 
-	local roundsWrap = Instance.new("Frame")
-	roundsWrap.BackgroundTransparency = 1
-	roundsWrap.AnchorPoint = Vector2.new(1, 0)
-	roundsWrap.Position = UDim2.new(1, -14, 0, 8)
-	roundsWrap.Size = UDim2.new(0, 160, 0, 20)
-	roundsWrap.ZIndex = 12
-	roundsWrap.Parent = npcBox
-
-	local roundsLabel = Instance.new("TextLabel")
-	roundsLabel.BackgroundTransparency = 1
-	roundsLabel.Size = UDim2.new(0, 86, 1, 0)
-	roundsLabel.Font = Enum.Font.GothamBold
-	roundsLabel.TextSize = 11
-	roundsLabel.TextColor3 = Color3.fromRGB(185, 198, 224)
-	roundsLabel.TextXAlignment = Enum.TextXAlignment.Right
-	roundsLabel.Text = "RODADAS"
-	roundsLabel.ZIndex = 12
-	roundsLabel.Parent = roundsWrap
-
-	local pipsFrame = Instance.new("Frame")
-	pipsFrame.BackgroundTransparency = 1
-	pipsFrame.Position = UDim2.new(0, 92, 0, 0)
-	pipsFrame.Size = UDim2.new(0, 68, 1, 0)
-	pipsFrame.ZIndex = 12
-	pipsFrame.Parent = roundsWrap
-	local pipsLayout = Instance.new("UIListLayout")
-	pipsLayout.FillDirection = Enum.FillDirection.Horizontal
-	pipsLayout.HorizontalAlignment = Enum.HorizontalAlignment.Right
-	pipsLayout.VerticalAlignment = Enum.VerticalAlignment.Center
-	pipsLayout.Padding = UDim.new(0, 5)
-	pipsLayout.Parent = pipsFrame
-
 	local dialogueLabel = Instance.new("TextLabel")
 	dialogueLabel.BackgroundTransparency = 1
 	dialogueLabel.Position = UDim2.new(0, 14, 0, 30)
@@ -447,11 +415,11 @@ local function buildUi(playerGui: PlayerGui)
 	dialogueLabel.ZIndex = 12
 	dialogueLabel.Parent = npcBox
 
-	-- Barra de Tolerância / Paciência
+	-- Barra de Paciência (4 faixas de cor, SEM número exato — v0.6 Seção 4.14)
 	local tolHeader = Instance.new("TextLabel")
 	tolHeader.BackgroundTransparency = 1
 	tolHeader.Position = UDim2.new(0, 22, 0, 189)
-	tolHeader.Size = UDim2.new(0, 260, 0, 16)
+	tolHeader.Size = UDim2.new(1, -44, 0, 16)
 	tolHeader.Font = Enum.Font.GothamBold
 	tolHeader.TextSize = 11
 	tolHeader.TextColor3 = Color3.fromRGB(178, 190, 214)
@@ -459,19 +427,6 @@ local function buildUi(playerGui: PlayerGui)
 	tolHeader.Text = "PACIÊNCIA DO CLIENTE"
 	tolHeader.ZIndex = 12
 	tolHeader.Parent = card
-
-	local tolPercentLabel = Instance.new("TextLabel")
-	tolPercentLabel.BackgroundTransparency = 1
-	tolPercentLabel.AnchorPoint = Vector2.new(1, 0)
-	tolPercentLabel.Position = UDim2.new(1, -22, 0, 189)
-	tolPercentLabel.Size = UDim2.new(0, 120, 0, 16)
-	tolPercentLabel.Font = Enum.Font.GothamBlack
-	tolPercentLabel.TextSize = 12
-	tolPercentLabel.TextColor3 = Color3.fromRGB(108, 228, 142)
-	tolPercentLabel.TextXAlignment = Enum.TextXAlignment.Right
-	tolPercentLabel.Text = "100%"
-	tolPercentLabel.ZIndex = 12
-	tolPercentLabel.Parent = card
 
 	local tolBg = Instance.new("Frame")
 	tolBg.Position = UDim2.new(0, 22, 0, 208)
@@ -676,24 +631,6 @@ local function buildUi(playerGui: PlayerGui)
 		summaryModal.Visible = false
 	end))
 
-	local function refreshRoundPips(remaining: number, maxRounds: number)
-		for _, child in ipairs(pipsFrame:GetChildren()) do
-			if not child:IsA("UIListLayout") then
-				child:Destroy()
-			end
-		end
-		local total = math.clamp(maxRounds, 1, 6)
-		for i = 1, total do
-			local dot = Instance.new("Frame")
-			dot.Size = UDim2.new(0, 10, 0, 10)
-			dot.BackgroundColor3 = i <= remaining and Color3.fromRGB(96, 178, 255) or Color3.fromRGB(52, 58, 76)
-			dot.BorderSizePixel = 0
-			dot.ZIndex = 12
-			dot.Parent = pipsFrame
-			addCorner(dot, 5)
-		end
-	end
-
 	local function refreshTop()
 		if not currentState then
 			return
@@ -731,43 +668,49 @@ local function buildUi(playerGui: PlayerGui)
 		lastAnimatedOfferId = currentOffer.negotiationId
 		setCardVisible(true, isNewPresentation)
 
-		local rarityInfo = RARITY_META[currentOffer.rarity] or RARITY_META.Common
 		local condInfo = CONDITION_META[currentOffer.condition] or CONDITION_META.Worn
 		local catLabel = CATEGORY_LABELS[currentOffer.category] or currentOffer.category
 
-		rarityAccent.BackgroundColor3 = rarityInfo.color
-		cardStroke.Color = rarityInfo.color:Lerp(Color3.fromRGB(110, 122, 154), 0.55)
-
 		itemTitle.Text = currentOffer.itemName
-		rarityPill.Text = rarityInfo.label
-		rarityPill.BackgroundColor3 = rarityInfo.color
-		rarityPill.TextColor3 = currentOffer.rarity == "Legendary" and Color3.fromRGB(26, 22, 12) or Color3.fromRGB(255, 255, 255)
-
 		conditionPill.Text = condInfo.label
 		conditionPill.BackgroundColor3 = condInfo.color
 		conditionPill.TextColor3 = currentOffer.condition == "Worn" and Color3.fromRGB(24, 20, 12) or Color3.fromRGB(255, 255, 255)
-
 		categoryPill.Text = catLabel
+
+		-- v0.6 Seção 4.9 / 4.14: cor de raridade só aparece DEPOIS da avaliação
+		if currentOffer.expertReport then
+			local rarityInfo = RARITY_META[currentOffer.rarity] or RARITY_META.Common
+			rarityAccent.BackgroundColor3 = rarityInfo.color
+			cardStroke.Color = rarityInfo.color:Lerp(Color3.fromRGB(110, 122, 154), 0.55)
+			rarityPill.Text = rarityInfo.label
+			rarityPill.BackgroundColor3 = rarityInfo.color
+			rarityPill.TextColor3 = currentOffer.rarity == "Legendary" and Color3.fromRGB(26, 22, 12) or Color3.fromRGB(255, 255, 255)
+		else
+			rarityAccent.BackgroundColor3 = Color3.fromRGB(120, 130, 154)
+			cardStroke.Color = Color3.fromRGB(98, 110, 140)
+			rarityPill.Text = "NÃO AVALIADO"
+			rarityPill.BackgroundColor3 = Color3.fromRGB(58, 64, 80)
+			rarityPill.TextColor3 = Color3.fromRGB(205, 212, 228)
+		end
 
 		local ask = currentOffer.lastNpcCounter or currentOffer.askingPrice
 		priceTagCaption.Text = currentOffer.lastNpcCounter and "CONTRAPROPOSTA" or "PEDIDO DO CLIENTE"
 		askLabel.Text = formatMoney(ask)
 		descLabel.Text = currentOffer.description
 
-		npcNameLabel.Text = string.format("%s  •  %s", currentOffer.npcName, currentOffer.personalityName)
+		-- v0.6: nunca exibir rótulo da personalidade nem limite de rodadas
+		npcNameLabel.Text = currentOffer.npcName
 		dialogueLabel.Text = string.format('"%s"', currentOffer.dialogue)
-		roundsLabel.Text = string.format("RODADAS %d/%d", currentOffer.roundsRemaining, currentOffer.maxRounds)
-		refreshRoundPips(currentOffer.roundsRemaining, currentOffer.maxRounds)
 
+		-- v0.6: barra de paciência em 4 faixas (verde, amarela, vermelha, vazia), sem número
 		local tolRatio = math.clamp(currentOffer.tolerance / math.max(1, currentOffer.maxTolerance), 0, 1)
 		local tolColor = tolRatio > 0.55 and Color3.fromRGB(76, 208, 122)
-			or (tolRatio > 0.25 and Color3.fromRGB(240, 186, 62) or Color3.fromRGB(228, 72, 72))
+			or (tolRatio > 0.25 and Color3.fromRGB(240, 186, 62)
+			or (tolRatio > 0.02 and Color3.fromRGB(228, 72, 72) or Color3.fromRGB(80, 32, 32)))
 		TweenService:Create(tolFill, TweenInfo.new(0.24, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
 			Size = UDim2.new(tolRatio, 0, 1, 0),
 			BackgroundColor3 = tolColor,
 		}):Play()
-		tolPercentLabel.Text = string.format("%d%%", math.floor(currentOffer.tolerance + 0.5))
-		tolPercentLabel.TextColor3 = tolColor
 
 		if currentOffer.expertReport then
 			local r = currentOffer.expertReport
@@ -885,6 +828,7 @@ local function buildUi(playerGui: PlayerGui)
 		currentOffer = offer
 		refreshOffer()
 	end))
+	janitor:add(Remotes.getEvent("PawnClockUpdated").OnClientEvent:Connect(function() end))
 	janitor:add(Remotes.getEvent("PawnOfferClosed").OnClientEvent:Connect(function(reason: string)
 		currentOffer = nil
 		lastAnimatedOfferId = nil
