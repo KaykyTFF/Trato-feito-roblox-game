@@ -36,6 +36,15 @@ local Negotiation = {
 	MARKET_SALE_MIN_MULTIPLIER = 1.08,
 	MARKET_SALE_MAX_MULTIPLIER = 1.32,
 
+	-- Ciclo global de dia/noite e contador pessoal de aluguel (doc v0.4)
+	WORLD_DAY_DURATION_SECONDS = 300, -- 5 min reais por ciclo 00:00 -> 24:00 (ajustável)
+	RENT_CYCLE_ACTIVE_DAYS = 7,       -- aluguel cobrado a cada 7 dias ativos do jogador
+	FIRST_ZONE_RENT_FREE = true,      -- Subúrbio não cobra aluguel
+
+	-- Queda de tolerância por tempo de espera após NPC chegar ao balcão
+	PATIENCE_DECAY_PER_SECOND = 1.6,  -- ~45-60s antes de perder a paciência se ignorado
+	PATIENCE_UPDATE_INTERVAL_SECONDS = 1.0,
+
 	-- Ciclo de dias e economia
 	DAILY_RENT_BASE = 80,
 	DAILY_RENT_PER_DAY = 25,

@@ -39,6 +39,8 @@ type ActiveNegotiation = {
 	roundsRemaining: number,
 	expertUsed: boolean,
 	expertReport: ExpertReport?,
+	hasArrived: boolean,
+	lastDialogue: string,
 }
 
 local SCOPE = "NegotiationService"
@@ -91,6 +93,7 @@ local function toPublicView(neg: ActiveNegotiation, dialogue: string): PublicOff
 end
 
 local function pushOffer(player: Player, neg: ActiveNegotiation, dialogue: string)
+	neg.lastDialogue = dialogue
 	if offerEvent then
 		offerEvent:FireClient(player, toPublicView(neg, dialogue))
 	end
@@ -142,13 +145,16 @@ function NegotiationService.startNextCustomer(player: Player)
 		roundsRemaining = NegotiationConfig.MAX_ROUNDS,
 		expertUsed = false,
 		expertReport = nil,
+		hasArrived = false,
+		lastDialogue = pickLine(personality.dialogues.greeting),
 	}
 
 	activeByUserId[player.UserId] = neg
-	-- Só mostra o cartão de proposta quando o NPC chegar bem na frente do balcão!
+	-- Só mostra o cartão de proposta e inicia perda de paciência quando o NPC chegar bem na frente do balcão!
 	local npcName = NpcQueueService.spawnNpcForPlayer(player, function()
 		if activeByUserId[player.UserId] == neg then
-			pushOffer(player, neg, pickLine(personality.dialogues.greeting))
+			neg.hasArrived = true
+			pushOffer(player, neg, neg.lastDialogue)
 		end
 	end)
 	neg.npcName = npcName
@@ -332,7 +338,34 @@ function NegotiationService.Init()
 end
 
 function NegotiationService.Start()
-	Logger.info(SCOPE, "NegotiationService iniciado.")
+	-- Decaimento contínuo da paciência enquanto o NPC espera no balcão (mesmo se o jogador sair da área!)
+	task.spawn(function()
+		local interval = NegotiationConfig.PATIENCE_UPDATE_INTERVAL_SECONDS
+		local decayPerTick = NegotiationConfig.PATIENCE_DECAY_PER_SECOND * interval
+		while true do
+			task.wait(interval)
+			for userId, neg in pairs(activeByUserId) do
+				if neg.hasArrived then
+					local player = Players:GetPlayerByUserId(userId)
+					if player then
+						neg.tolerance = math.max(0, neg.tolerance - decayPerTick)
+						if neg.tolerance <= 0 then
+							PawnDataService.adjustReputation(player, -NegotiationConfig.REP_LOSS_WALK_AWAY)
+							DayCycleService.recordDealLost(player)
+							closeNegotiation(player, pickLine(neg.personality.dialogues.walkAway))
+							sendFeedback(player, false, string.format("%s cansou de esperar e foi embora!", neg.npcName))
+						else
+							pushOffer(player, neg, neg.lastDialogue)
+						end
+					else
+						activeByUserId[userId] = nil
+					end
+				end
+			end
+		end
+	end)
+
+	Logger.info(SCOPE, "NegotiationService iniciado (com perda de paciência por tempo).")
 end
 
 return NegotiationService
