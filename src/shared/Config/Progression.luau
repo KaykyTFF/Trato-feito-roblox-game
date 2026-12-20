@@ -9,7 +9,7 @@ type ItemCategory = PawnShopTypes.ItemCategory
 
 local Progression = {
 	BASE_STOCK_CAPACITY = 10,
-	BASE_QUEUE_SIZE = 3,
+	BASE_QUEUE_SIZE = 2,
 
 	-- Reputação mínima para desbloquear cada categoria de item
 	CATEGORY_REPUTATION = {

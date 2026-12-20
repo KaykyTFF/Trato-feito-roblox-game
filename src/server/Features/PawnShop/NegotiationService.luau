@@ -128,11 +128,11 @@ function NegotiationService.startNextCustomer(player: Player)
 		+ math.random() * (personality.minAcceptRatioMax - personality.minAcceptRatioMin)
 	local minAcceptPrice = math.max(5, math.floor(askingPrice * minRatio + 0.5))
 
-	local npcName = NpcQueueService.spawnNpcForPlayer(player)
+	local negId = HttpService:GenerateGUID(false)
 	local neg: ActiveNegotiation = {
-		negotiationId = HttpService:GenerateGUID(false),
+		negotiationId = negId,
 		item = item,
-		npcName = npcName,
+		npcName = "",
 		personality = personality,
 		askingPrice = askingPrice,
 		minAcceptPrice = minAcceptPrice,
@@ -145,7 +145,13 @@ function NegotiationService.startNextCustomer(player: Player)
 	}
 
 	activeByUserId[player.UserId] = neg
-	pushOffer(player, neg, pickLine(personality.dialogues.greeting))
+	-- Só mostra o cartão de proposta quando o NPC chegar bem na frente do balcão!
+	local npcName = NpcQueueService.spawnNpcForPlayer(player, function()
+		if activeByUserId[player.UserId] == neg then
+			pushOffer(player, neg, pickLine(personality.dialogues.greeting))
+		end
+	end)
+	neg.npcName = npcName
 end
 
 local function handleAccept(player: Player)

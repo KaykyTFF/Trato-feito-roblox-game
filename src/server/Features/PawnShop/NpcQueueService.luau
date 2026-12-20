@@ -335,7 +335,8 @@ function NpcQueueService.enqueueCustomer(player: Player): boolean
 end
 
 -- Promove o primeiro da fila (ou chama o pedestre mais próximo) até o balcão.
-function NpcQueueService.spawnNpcForPlayer(player: Player): (string, Model?)
+-- onArrived é disparado apenas quando o NPC para bem na frente do balcão.
+function NpcQueueService.spawnNpcForPlayer(player: Player, onArrived: (() -> ())?): (string, Model?)
 	NpcQueueService.dismissNpcForPlayer(player)
 
 	local queue = getQueue(player.UserId)
@@ -351,6 +352,9 @@ function NpcQueueService.spawnNpcForPlayer(player: Player): (string, Model?)
 		end
 	end
 	if not ped then
+		if onArrived then
+			task.spawn(onArrived)
+		end
 		return FIRST_NAMES[math.random(1, #FIRST_NAMES)], nil
 	end
 
@@ -365,8 +369,12 @@ function NpcQueueService.spawnNpcForPlayer(player: Player): (string, Model?)
 		walkToAndWait(ped, doorPos, 6)
 		if activeCustomerByUserId[player.UserId] ~= ped then return end
 		walkToAndWait(ped, stopAtCounter, 6)
+		if activeCustomerByUserId[player.UserId] ~= ped then return end
 		if ped.model.Parent and ped.hrp.Parent then
 			ped.hrp.CFrame = CFrame.lookAt(ped.hrp.Position, Vector3.new(counterPos.X, ped.hrp.Position.Y, counterPos.Z))
+		end
+		if onArrived then
+			onArrived()
 		end
 	end)
 
