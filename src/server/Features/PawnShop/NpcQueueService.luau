@@ -2,11 +2,20 @@
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
 local Janitor = require(ReplicatedStorage.Shared.Modules.Janitor)
 local Logger = require(ReplicatedStorage.Shared.Modules.Logger)
+
+type Pedestrian = {
+	name: string,
+	model: Model,
+	humanoid: Humanoid,
+	hrp: BasePart,
+	sidewalkZ: number,
+	direction: number, -- +1 = East (+X), -1 = West (-X)
+	busy: boolean,
+}
 
 local SCOPE = "NpcQueueService"
 local FIRST_NAMES = { "Carlos", "Marina", "Roberto", "Ana", "Diego", "Camila", "Paulo", "Júlia", "Lucas", "Fernanda" }
@@ -22,19 +31,34 @@ local SHIRT_COLORS = {
 	Color3.fromRGB(65, 145, 95),
 	Color3.fromRGB(130, 85, 170),
 	Color3.fromRGB(70, 72, 82),
+	Color3.fromRGB(215, 155, 58),
 }
+local PANTS_COLORS = {
+	Color3.fromRGB(48, 52, 66),
+	Color3.fromRGB(72, 62, 52),
+	Color3.fromRGB(38, 42, 50),
+}
+
+local PEDESTRIAN_COUNT = 5
+local SIDEWALK_MIN_X = -88
+local SIDEWALK_MAX_X = 88
+local SIDEWALK_NORTH_Z = -15
+local SIDEWALK_SOUTH_Z = 15
+local PEDESTRIAN_Y = 3.6
+local WALK_SPEED = 10
 
 local NpcQueueService = {
 	Name = "NpcQueueService",
 }
 
 local janitor = Janitor.new()
-local activeNpcByUserId: { [number]: Model } = {}
-local plotsFolder: Folder? = nil
+local pedestrians: { Pedestrian } = {}
+local activeCustomerByUserId: { [number]: Pedestrian } = {}
+local npcsFolder: Folder? = nil
 
-local function getPlotsFolder(): Folder
-	if plotsFolder and plotsFolder.Parent then
-		return plotsFolder
+local function getNpcsFolder(): Folder
+	if npcsFolder and npcsFolder.Parent then
+		return npcsFolder
 	end
 	local map = Workspace:FindFirstChild("Map")
 	if not map then
@@ -42,142 +66,209 @@ local function getPlotsFolder(): Folder
 		map.Name = "Map"
 		map.Parent = Workspace
 	end
-	local folder = map:FindFirstChild("PawnPlots")
+	local folder = map:FindFirstChild("CityNpcs")
 	if not folder or not folder:IsA("Folder") then
 		folder = Instance.new("Folder")
-		folder.Name = "PawnPlots"
+		folder.Name = "CityNpcs"
 		folder.Parent = map
 	end
-	plotsFolder = folder
+	npcsFolder = folder
 	return folder
 end
 
-local function createPlotCounter(player: Player): CFrame
-	-- Usa o balcão real da PlayerPawnShop para o primeiro jogador / dono da loja principal
+local function getMainShopCounterPos(): Vector3
 	local map = Workspace:FindFirstChild("Map")
 	local mainShop = map and map:FindFirstChild("PlayerPawnShop")
 	local mainCounter = mainShop and mainShop:FindFirstChild("Counter")
 	if mainCounter and mainCounter:IsA("BasePart") then
-		return mainCounter.CFrame
+		return mainCounter.Position
 	end
-
-	local existing = getPlotsFolder():FindFirstChild("Plot_" .. player.UserId)
-	if existing and existing:IsA("Model") then
-		return existing:GetPivot()
-	end
-
-	local index = #getPlotsFolder():GetChildren()
-	local baseCF = CFrame.new(index * 40, 0, -24)
-
-	local plot = Instance.new("Model")
-	plot.Name = "Plot_" .. player.UserId
-	plot.Parent = getPlotsFolder()
-
-	local counter = Instance.new("Part")
-	counter.Name = "Counter"
-	counter.Size = Vector3.new(10, 3.2, 3)
-	counter.CFrame = baseCF * CFrame.new(0, 1.6, 0)
-	counter.Color = Color3.fromRGB(115, 76, 48)
-	counter.Material = Enum.Material.WoodPlanks
-	counter.Anchored = true
-	counter.Parent = plot
-	plot.PrimaryPart = counter
-
-	local floor = Instance.new("Part")
-	floor.Name = "ShopFloor"
-	floor.Size = Vector3.new(22, 0.4, 22)
-	floor.CFrame = baseCF * CFrame.new(0, 0.2, 0)
-	floor.Color = Color3.fromRGB(195, 185, 168)
-	floor.Material = Enum.Material.Wood
-	floor.Anchored = true
-	floor.Parent = plot
-
-	return counter.CFrame
+	return Vector3.new(0, 2.5, -33.5)
 end
 
 local function buildRandomDescription(): HumanoidDescription
 	local desc = Instance.new("HumanoidDescription")
 	local skin = SKIN_COLORS[math.random(1, #SKIN_COLORS)]
 	local shirt = SHIRT_COLORS[math.random(1, #SHIRT_COLORS)]
+	local pants = PANTS_COLORS[math.random(1, #PANTS_COLORS)]
 	desc.HeadColor = skin
-	desc.TorsoColor = shirt
 	desc.LeftArmColor = skin
 	desc.RightArmColor = skin
-	desc.LeftLegColor = Color3.fromRGB(52, 56, 68)
-	desc.RightLegColor = Color3.fromRGB(52, 56, 68)
+	desc.TorsoColor = shirt
+	desc.LeftLegColor = pants
+	desc.RightLegColor = pants
 	return desc
 end
 
--- Spawna um NPC com aparência aleatória via HumanoidDescription e anima chegada ao balcão.
-function NpcQueueService.spawnNpcForPlayer(player: Player): (string, Model?)
-	NpcQueueService.dismissNpcForPlayer(player)
+local function setNpcWalkable(model: Model)
+	for _, part in ipairs(model:GetDescendants()) do
+		if part:IsA("BasePart") then
+			part.Anchored = false
+		end
+	end
+end
 
+local function spawnPedestrian(startX: number?, sidewalkZ: number?): Pedestrian?
 	local npcName = FIRST_NAMES[math.random(1, #FIRST_NAMES)]
-	local counterCF = createPlotCounter(player)
-	-- Clientes entram pelo lado da rua (+Z) e param de frente para o balcão olhando para -Z
-	local startCF = counterCF * CFrame.new(0, 1.4, 15)
-	local targetCF = counterCF * CFrame.new(0, 1.4, 3.6)
+	local z = sidewalkZ or (math.random() < 0.5 and SIDEWALK_NORTH_Z or SIDEWALK_SOUTH_Z)
+	local x = startX or math.random(SIDEWALK_MIN_X + 10, SIDEWALK_MAX_X - 10)
+	local dir = math.random() < 0.5 and 1 or -1
 
 	local ok, model = pcall(function()
 		return Players:CreateHumanoidModelFromDescription(buildRandomDescription(), Enum.HumanoidRigType.R15)
 	end)
-
 	if not ok or not model then
-		Logger.warn(SCOPE, "Falha ao criar HumanoidDescription NPC; usando fallback sem modelo 3D.")
-		return npcName, nil
+		Logger.warn(SCOPE, "Falha ao criar pedestre via HumanoidDescription.")
+		return nil
 	end
 
-	model.Name = "Customer_" .. npcName
+	model.Name = "Pedestrian_" .. npcName
+	local humanoid = model:FindFirstChildOfClass("Humanoid")
 	local hrp = model:FindFirstChild("HumanoidRootPart")
-	if hrp and hrp:IsA("BasePart") then
-		hrp.Anchored = true
-		model:PivotTo(startCF)
-		TweenService:Create(hrp, TweenInfo.new(0.85, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-			CFrame = targetCF,
-		}):Play()
+	if not humanoid or not hrp or not hrp:IsA("BasePart") then
+		model:Destroy()
+		return nil
 	end
-	model.Parent = getPlotsFolder()
-	activeNpcByUserId[player.UserId] = model
-	return npcName, model
+
+	humanoid.WalkSpeed = WALK_SPEED
+	humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+	setNpcWalkable(model)
+	model:PivotTo(CFrame.new(x, PEDESTRIAN_Y, z))
+	model.Parent = getNpcsFolder()
+
+	local ped: Pedestrian = {
+		name = npcName,
+		model = model,
+		humanoid = humanoid,
+		hrp = hrp,
+		sidewalkZ = z,
+		direction = dir,
+		busy = false,
+	}
+	table.insert(pedestrians, ped)
+	return ped
 end
 
--- Anima a saída do NPC e limpa a instância.
-function NpcQueueService.dismissNpcForPlayer(player: Player)
-	local existing = activeNpcByUserId[player.UserId]
-	if not existing then
+local function walkToAndWait(ped: Pedestrian, targetPos: Vector3, timeoutSeconds: number)
+	if not ped.model.Parent or not ped.humanoid.Parent then
 		return
 	end
-	activeNpcByUserId[player.UserId] = nil
-
-	local hrp = existing:FindFirstChild("HumanoidRootPart")
-	if hrp and hrp:IsA("BasePart") then
-		local leaveCF = hrp.CFrame * CFrame.new(0, 0, 13)
-		local tween = TweenService:Create(hrp, TweenInfo.new(0.55, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
-			CFrame = leaveCF,
-		})
-		tween:Play()
-		tween.Completed:Connect(function()
-			if existing.Parent then
-				existing:Destroy()
-			end
-		end)
-	else
-		existing:Destroy()
+	ped.humanoid:MoveTo(targetPos)
+	local deadline = os.clock() + timeoutSeconds
+	while os.clock() < deadline and ped.model.Parent and ped.hrp.Parent do
+		local dist = (Vector3.new(ped.hrp.Position.X, 0, ped.hrp.Position.Z) - Vector3.new(targetPos.X, 0, targetPos.Z)).Magnitude
+		if dist <= 2.4 then
+			break
+		end
+		task.wait(0.15)
 	end
+end
+
+local function patrolLoop()
+	while true do
+		for _, ped in ipairs(pedestrians) do
+			if not ped.busy and ped.model.Parent and ped.hrp.Parent then
+				local targetX = ped.direction > 0 and SIDEWALK_MAX_X or SIDEWALK_MIN_X
+				local currentX = ped.hrp.Position.X
+				if (ped.direction > 0 and currentX >= SIDEWALK_MAX_X - 4)
+					or (ped.direction < 0 and currentX <= SIDEWALK_MIN_X + 4)
+				then
+					ped.direction = -ped.direction
+					targetX = ped.direction > 0 and SIDEWALK_MAX_X or SIDEWALK_MIN_X
+				end
+				ped.humanoid:MoveTo(Vector3.new(targetX, PEDESTRIAN_Y, ped.sidewalkZ))
+			end
+		end
+		task.wait(0.9)
+	end
+end
+
+local function pickClosestAvailablePedestrian(doorPos: Vector3): Pedestrian?
+	local best: Pedestrian? = nil
+	local bestDist = math.huge
+	for _, ped in ipairs(pedestrians) do
+		if not ped.busy and ped.model.Parent and ped.hrp.Parent then
+			local d = (ped.hrp.Position - doorPos).Magnitude
+			if d < bestDist then
+				best = ped
+				bestDist = d
+			end
+		end
+	end
+	return best
+end
+
+-- Faz um pedestre sair da calçada, entrar pela porta da loja e ir até o balcão.
+function NpcQueueService.spawnNpcForPlayer(player: Player): (string, Model?)
+	NpcQueueService.dismissNpcForPlayer(player)
+
+	local counterPos = getMainShopCounterPos()
+	local doorPos = Vector3.new(counterPos.X, PEDESTRIAN_Y, SIDEWALK_NORTH_Z)
+	local insidePos = Vector3.new(counterPos.X, PEDESTRIAN_Y, counterPos.Z + 8.5)
+	local stopAtCounter = Vector3.new(counterPos.X, PEDESTRIAN_Y, counterPos.Z + 3.6)
+
+	local ped = pickClosestAvailablePedestrian(doorPos)
+	if not ped then
+		ped = spawnPedestrian(doorPos.X + (math.random() < 0.5 and -18 or 18), SIDEWALK_NORTH_Z)
+	end
+	if not ped then
+		return FIRST_NAMES[math.random(1, #FIRST_NAMES)], nil
+	end
+
+	ped.busy = true
+	ped.model.Name = "Customer_" .. ped.name
+	activeCustomerByUserId[player.UserId] = ped
+
+	task.spawn(function()
+		walkToAndWait(ped, doorPos, 8)
+		if activeCustomerByUserId[player.UserId] ~= ped then return end
+		walkToAndWait(ped, insidePos, 5)
+		if activeCustomerByUserId[player.UserId] ~= ped then return end
+		walkToAndWait(ped, stopAtCounter, 5)
+		if ped.model.Parent and ped.hrp.Parent then
+			-- Fica virado de frente para o balcão (-Z)
+			ped.hrp.CFrame = CFrame.lookAt(ped.hrp.Position, Vector3.new(counterPos.X, ped.hrp.Position.Y, counterPos.Z))
+		end
+	end)
+
+	return ped.name, ped.model
+end
+
+-- Ao encerrar a negociação, o cliente sai andando da loja de volta para a calçada.
+function NpcQueueService.dismissNpcForPlayer(player: Player)
+	local ped = activeCustomerByUserId[player.UserId]
+	if not ped then
+		return
+	end
+	activeCustomerByUserId[player.UserId] = nil
+
+	local counterPos = getMainShopCounterPos()
+	local doorPos = Vector3.new(counterPos.X, PEDESTRIAN_Y, SIDEWALK_NORTH_Z)
+
+	task.spawn(function()
+		ped.model.Name = "Pedestrian_" .. ped.name
+		walkToAndWait(ped, doorPos, 6)
+		ped.sidewalkZ = SIDEWALK_NORTH_Z
+		ped.direction = math.random() < 0.5 and 1 or -1
+		ped.busy = false
+	end)
 end
 
 function NpcQueueService.Init()
 	janitor:add(Players.PlayerRemoving:Connect(function(player)
 		NpcQueueService.dismissNpcForPlayer(player)
-		local plot = getPlotsFolder():FindFirstChild("Plot_" .. player.UserId)
-		if plot then
-			plot:Destroy()
-		end
 	end))
 end
 
 function NpcQueueService.Start()
-	Logger.info(SCOPE, "NpcQueueService iniciado.")
+	-- Popula as calçadas logo ao iniciar o servidor
+	for i = 1, PEDESTRIAN_COUNT do
+		local z = (i % 2 == 0) and SIDEWALK_NORTH_Z or SIDEWALK_SOUTH_Z
+		local startX = -45 + (i - 1) * 22
+		spawnPedestrian(startX, z)
+	end
+	task.spawn(patrolLoop)
+	Logger.info(SCOPE, string.format("NpcQueueService iniciado com %d pedestres andando nas calçadas.", #pedestrians))
 end
 
 return NpcQueueService
