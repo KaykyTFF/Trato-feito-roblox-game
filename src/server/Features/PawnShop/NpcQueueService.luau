@@ -53,6 +53,14 @@ local function getPlotsFolder(): Folder
 end
 
 local function createPlotCounter(player: Player): CFrame
+	-- Usa o balcão real da PlayerPawnShop para o primeiro jogador / dono da loja principal
+	local map = Workspace:FindFirstChild("Map")
+	local mainShop = map and map:FindFirstChild("PlayerPawnShop")
+	local mainCounter = mainShop and mainShop:FindFirstChild("Counter")
+	if mainCounter and mainCounter:IsA("BasePart") then
+		return mainCounter.CFrame
+	end
+
 	local existing = getPlotsFolder():FindFirstChild("Plot_" .. player.UserId)
 	if existing and existing:IsA("Model") then
 		return existing:GetPivot()
@@ -106,8 +114,9 @@ function NpcQueueService.spawnNpcForPlayer(player: Player): (string, Model?)
 
 	local npcName = FIRST_NAMES[math.random(1, #FIRST_NAMES)]
 	local counterCF = createPlotCounter(player)
-	local startCF = counterCF * CFrame.new(0, 1.4, -14)
-	local targetCF = counterCF * CFrame.new(0, 1.4, -4.2) * CFrame.Angles(0, math.rad(180), 0)
+	-- Clientes entram pelo lado da rua (+Z) e param de frente para o balcão olhando para -Z
+	local startCF = counterCF * CFrame.new(0, 1.4, 15)
+	local targetCF = counterCF * CFrame.new(0, 1.4, 3.6)
 
 	local ok, model = pcall(function()
 		return Players:CreateHumanoidModelFromDescription(buildRandomDescription(), Enum.HumanoidRigType.R15)
@@ -142,7 +151,7 @@ function NpcQueueService.dismissNpcForPlayer(player: Player)
 
 	local hrp = existing:FindFirstChild("HumanoidRootPart")
 	if hrp and hrp:IsA("BasePart") then
-		local leaveCF = hrp.CFrame * CFrame.new(0, 0, -12)
+		local leaveCF = hrp.CFrame * CFrame.new(0, 0, 13)
 		local tween = TweenService:Create(hrp, TweenInfo.new(0.55, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
 			CFrame = leaveCF,
 		})
