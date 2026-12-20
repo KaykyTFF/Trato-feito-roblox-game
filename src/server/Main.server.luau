@@ -8,14 +8,15 @@ local modules: { ModuleScript } = {
 	serverRoot.Core.DataStoreService,
 	serverRoot.Features.Mannequin.MannequinService,
 	serverRoot.Features.Combat.CombatService,
-	serverRoot.Features.Fishing.PlayerDataService,
-	serverRoot.Features.Fishing.EconomyService,
-	serverRoot.Features.Fishing.InventoryService,
-	serverRoot.Features.Fishing.GearService,
-	serverRoot.Features.Fishing.ZoneService,
-	serverRoot.Features.Fishing.WorldTimeService,
-	serverRoot.Features.Fishing.FishingService,
-	serverRoot.Features.Fishing.ShopService,
+	serverRoot.Features.PawnShop.PawnDataService,
+	serverRoot.Features.PawnShop.EventService,
+	serverRoot.Features.PawnShop.ItemGeneratorService,
+	serverRoot.Features.PawnShop.NpcQueueService,
+	serverRoot.Features.PawnShop.ExpertService,
+	serverRoot.Features.PawnShop.StockService,
+	serverRoot.Features.PawnShop.DayCycleService,
+	serverRoot.Features.PawnShop.ProgressionService,
+	serverRoot.Features.PawnShop.NegotiationService,
 }
 
 Loader.startAll(modules)

@@ -1,0 +1,323 @@
+--!strict
+
+local HttpService = game:GetService("HttpService")
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local DayCycleService = require(script.Parent.DayCycleService)
+local ExpertService = require(script.Parent.ExpertService)
+local ItemGeneratorService = require(script.Parent.ItemGeneratorService)
+local Items = require(ReplicatedStorage.Shared.Config.Items)
+local Janitor = require(ReplicatedStorage.Shared.Modules.Janitor)
+local Logger = require(ReplicatedStorage.Shared.Modules.Logger)
+local NegotiationConfig = require(ReplicatedStorage.Shared.Config.Negotiation)
+local NegotiationMath = require(ReplicatedStorage.Shared.Features.PawnShop.NegotiationMath)
+local NpcQueueService = require(script.Parent.NpcQueueService)
+local PawnDataService = require(script.Parent.PawnDataService)
+local PawnShopTypes = require(ReplicatedStorage.Shared.Types.PawnShopTypes)
+local Personalities = require(ReplicatedStorage.Shared.Config.Personalities)
+local Remotes = require(ReplicatedStorage.Shared.Remotes.Remotes)
+local StockService = require(script.Parent.StockService)
+local Validation = require(script.Parent.Parent.Parent.Core.Validation)
+
+type PersonalityId = PawnShopTypes.PersonalityId
+type PersonalityDefinition = PawnShopTypes.PersonalityDefinition
+type PublicOfferView = PawnShopTypes.PublicOfferView
+type ServerGeneratedItem = PawnShopTypes.ServerGeneratedItem
+type ExpertReport = PawnShopTypes.ExpertReport
+
+type ActiveNegotiation = {
+	negotiationId: string,
+	item: ServerGeneratedItem,
+	npcName: string,
+	personality: PersonalityDefinition,
+	askingPrice: number,
+	minAcceptPrice: number, -- OCULTO no servidor!
+	lastNpcCounter: number?,
+	tolerance: number,
+	maxTolerance: number,
+	roundsRemaining: number,
+	expertUsed: boolean,
+	expertReport: ExpertReport?,
+}
+
+local SCOPE = "NegotiationService"
+local PERSONALITY_IDS: { PersonalityId } = { "Greedy", "Desperate", "Naive", "Clever", "Suspicious" }
+
+local NegotiationService = {
+	Name = "NegotiationService",
+}
+
+local janitor = Janitor.new()
+local activeByUserId: { [number]: ActiveNegotiation } = {}
+local offerEvent: RemoteEvent? = nil
+local closeEvent: RemoteEvent? = nil
+local feedbackEvent: RemoteEvent? = nil
+
+local function pickLine(lines: { string }): string
+	return lines[math.random(1, #lines)]
+end
+
+local function sendFeedback(player: Player, ok: boolean, message: string)
+	if feedbackEvent then
+		feedbackEvent:FireClient(player, ok, message)
+	end
+end
+
+-- Converte o estado interno em PublicOfferView (NUNCA inclui realValue, isAuthentic ou minAcceptPrice!).
+local function toPublicView(neg: ActiveNegotiation, dialogue: string): PublicOfferView
+	local def = Items[neg.item.itemId]
+	return {
+		negotiationId = neg.negotiationId,
+		itemId = neg.item.itemId,
+		itemName = def and def.name or neg.item.itemId,
+		category = def and def.category or "Antiques",
+		rarity = def and def.rarity or "Common",
+		description = def and def.description or "",
+		condition = neg.item.condition,
+		npcName = neg.npcName,
+		personalityId = neg.personality.id,
+		personalityName = neg.personality.name,
+		dialogue = dialogue,
+		askingPrice = neg.askingPrice,
+		lastNpcCounter = neg.lastNpcCounter,
+		tolerance = neg.tolerance,
+		maxTolerance = neg.maxTolerance,
+		roundsRemaining = neg.roundsRemaining,
+		maxRounds = NegotiationConfig.MAX_ROUNDS,
+		expertUsed = neg.expertUsed,
+		expertReport = neg.expertReport,
+	}
+end
+
+local function pushOffer(player: Player, neg: ActiveNegotiation, dialogue: string)
+	if offerEvent then
+		offerEvent:FireClient(player, toPublicView(neg, dialogue))
+	end
+end
+
+local function closeNegotiation(player: Player, reason: string)
+	activeByUserId[player.UserId] = nil
+	NpcQueueService.dismissNpcForPlayer(player)
+	if closeEvent then
+		closeEvent:FireClient(player, reason)
+	end
+end
+
+function NegotiationService.startNextCustomer(player: Player)
+	if activeByUserId[player.UserId] then
+		sendFeedback(player, false, "Finalize a negociação atual primeiro.")
+		return
+	end
+	local data = PawnDataService.getData(player)
+	if not data then
+		return
+	end
+
+	local item = ItemGeneratorService.generateForReputation(data.reputation)
+	local pId = PERSONALITY_IDS[math.random(1, #PERSONALITY_IDS)]
+	local personality = Personalities[pId]
+	local def = Items[item.itemId]
+
+	-- NPCs com pouco conhecimento estimam em torno do valor base aparente em vez do valor real
+	local perceivedBase = item.realValue * personality.valueKnowledge + def.baseValue * (1 - personality.valueKnowledge)
+	local markup = personality.askMarkupMin + math.random() * (personality.askMarkupMax - personality.askMarkupMin)
+	local askingPrice = math.max(10, math.floor(perceivedBase * markup + 0.5))
+
+	local minRatio = personality.minAcceptRatioMin
+		+ math.random() * (personality.minAcceptRatioMax - personality.minAcceptRatioMin)
+	local minAcceptPrice = math.max(5, math.floor(askingPrice * minRatio + 0.5))
+
+	local npcName = NpcQueueService.spawnNpcForPlayer(player)
+	local neg: ActiveNegotiation = {
+		negotiationId = HttpService:GenerateGUID(false),
+		item = item,
+		npcName = npcName,
+		personality = personality,
+		askingPrice = askingPrice,
+		minAcceptPrice = minAcceptPrice,
+		lastNpcCounter = nil,
+		tolerance = personality.initialTolerance,
+		maxTolerance = NegotiationConfig.MAX_TOLERANCE,
+		roundsRemaining = NegotiationConfig.MAX_ROUNDS,
+		expertUsed = false,
+		expertReport = nil,
+	}
+
+	activeByUserId[player.UserId] = neg
+	pushOffer(player, neg, pickLine(personality.dialogues.greeting))
+end
+
+local function handleAccept(player: Player)
+	local neg = activeByUserId[player.UserId]
+	if not neg then
+		return
+	end
+	local finalPrice = neg.lastNpcCounter or neg.askingPrice
+	if not PawnDataService.spendMoney(player, finalPrice) then
+		sendFeedback(player, false, string.format("Dinheiro insuficiente ($%d).", finalPrice))
+		return
+	end
+	local ok, err = StockService.addPurchasedItem(player, neg.item, finalPrice)
+	if not ok then
+		PawnDataService.addMoney(player, finalPrice)
+		sendFeedback(player, false, err or "Não foi possível guardar no estoque.")
+		return
+	end
+
+	local data = PawnDataService.getData(player)
+	if data then
+		data.totalDealsClosed += 1
+	end
+	PawnDataService.adjustReputation(player, NegotiationConfig.REP_GAIN_FAIR_DEAL)
+	DayCycleService.recordDealClosed(player, finalPrice)
+	local msg = pickLine(neg.personality.dialogues.accept)
+	closeNegotiation(player, msg)
+	sendFeedback(player, true, string.format("Comprou por $%d! Item enviado ao estoque.", finalPrice))
+end
+
+local function handleReject(player: Player)
+	local neg = activeByUserId[player.UserId]
+	if not neg then
+		return
+	end
+	DayCycleService.recordDealLost(player)
+	closeNegotiation(player, pickLine(neg.personality.dialogues.reject))
+	sendFeedback(player, true, "Oferta recusada.")
+end
+
+local function handleCounter(player: Player, offerAmount: unknown)
+	local neg = activeByUserId[player.UserId]
+	if not neg then
+		return
+	end
+	local maxAllowed = (neg.lastNpcCounter or neg.askingPrice) * 2
+	if not Validation.isValidNumber(offerAmount, 1, math.max(1000, maxAllowed)) then
+		sendFeedback(player, false, "Valor de contraproposta inválido.")
+		return
+	end
+
+	local offer = math.floor(offerAmount :: number)
+	local currentAsk = neg.lastNpcCounter or neg.askingPrice
+
+	-- Se o jogador oferece >= pedido atual, fecha na hora
+	if offer >= currentAsk then
+		neg.lastNpcCounter = currentAsk
+		handleAccept(player)
+		return
+	end
+
+	-- Calcula reação de tolerância
+	local delta, tone = NegotiationMath.computeToleranceDelta(offer, neg.minAcceptPrice, neg.personality)
+	neg.tolerance = math.clamp(neg.tolerance + delta, 0, neg.maxTolerance)
+	neg.roundsRemaining -= 1
+
+	if neg.tolerance <= 0 then
+		PawnDataService.adjustReputation(player, -NegotiationConfig.REP_LOSS_WALK_AWAY)
+		DayCycleService.recordDealLost(player)
+		closeNegotiation(player, pickLine(neg.personality.dialogues.walkAway))
+		sendFeedback(player, false, "O cliente perdeu a paciência e foi embora!")
+		return
+	end
+
+	-- Se ofereceu >= mínimo oculto, chance alta de aceitar direto
+	if offer >= neg.minAcceptPrice then
+		neg.lastNpcCounter = offer
+		handleAccept(player)
+		return
+	end
+
+	if neg.roundsRemaining <= 0 then
+		DayCycleService.recordDealLost(player)
+		closeNegotiation(player, pickLine(neg.personality.dialogues.walkAway))
+		sendFeedback(player, false, "Acabaram as rodadas! O cliente desistiu.")
+		return
+	end
+
+	local nextCounter = NegotiationMath.computeNpcCounter(currentAsk, neg.minAcceptPrice, offer)
+	neg.lastNpcCounter = nextCounter
+	local line = tone == "offensive" and pickLine(neg.personality.dialogues.lowball)
+		or pickLine(neg.personality.dialogues.counter)
+	pushOffer(player, neg, line)
+end
+
+local function handleExpert(player: Player, expertId: unknown)
+	local neg = activeByUserId[player.UserId]
+	if not neg then
+		return
+	end
+	if neg.expertUsed then
+		sendFeedback(player, false, "Você já chamou um especialista nesta negociação.")
+		return
+	end
+	if not Validation.isValidString(expertId, 32) then
+		return
+	end
+
+	local report, tolCost, err = ExpertService.appraise(player, expertId :: string, neg.item)
+	if not report then
+		sendFeedback(player, false, err or "Não foi possível chamar o especialista.")
+		return
+	end
+
+	neg.expertUsed = true
+	neg.expertReport = report
+	neg.tolerance = math.max(0, neg.tolerance - tolCost)
+
+	if neg.tolerance <= 0 then
+		PawnDataService.adjustReputation(player, -NegotiationConfig.REP_LOSS_WALK_AWAY)
+		DayCycleService.recordDealLost(player)
+		closeNegotiation(player, pickLine(neg.personality.dialogues.walkAway))
+		sendFeedback(player, false, "Enquanto o especialista analisava, o cliente foi embora!")
+		return
+	end
+
+	pushOffer(player, neg, string.format("Avaliação de %s concluída!", report.expertName))
+	sendFeedback(player, true, string.format("%s: $%d–$%d (%s)", report.expertName, report.estimatedLow, report.estimatedHigh, report.verdict))
+end
+
+function NegotiationService.Init()
+	offerEvent = Remotes.getEvent("PawnOfferUpdated")
+	closeEvent = Remotes.getEvent("PawnOfferClosed")
+	feedbackEvent = Remotes.getEvent("PawnFeedback")
+
+	local nextEvent = Remotes.getEvent("PawnNextCustomer")
+	local acceptEvent = Remotes.getEvent("PawnAcceptOffer")
+	local rejectEvent = Remotes.getEvent("PawnRejectOffer")
+	local counterEvent = Remotes.getEvent("PawnCounterOffer")
+	local expertEvent = Remotes.getEvent("PawnCallExpert")
+
+	StockService.setSaleCallback(function(player, earned, fine)
+		DayCycleService.recordSale(player, earned, fine)
+	end)
+
+	janitor:add(nextEvent.OnServerEvent:Connect(function(player)
+		if not Validation.checkRateLimit(player, "PawnNext", 4, 1) then return end
+		NegotiationService.startNextCustomer(player)
+	end))
+	janitor:add(acceptEvent.OnServerEvent:Connect(function(player)
+		if not Validation.checkRateLimit(player, "PawnAccept", 4, 1) then return end
+		handleAccept(player)
+	end))
+	janitor:add(rejectEvent.OnServerEvent:Connect(function(player)
+		if not Validation.checkRateLimit(player, "PawnReject", 4, 1) then return end
+		handleReject(player)
+	end))
+	janitor:add(counterEvent.OnServerEvent:Connect(function(player, amount)
+		if not Validation.checkRateLimit(player, "PawnCounter", 6, 1) then return end
+		handleCounter(player, amount)
+	end))
+	janitor:add(expertEvent.OnServerEvent:Connect(function(player, expertId)
+		if not Validation.checkRateLimit(player, "PawnExpert", 3, 1) then return end
+		handleExpert(player, expertId)
+	end))
+	janitor:add(Players.PlayerRemoving:Connect(function(player)
+		activeByUserId[player.UserId] = nil
+	end))
+end
+
+function NegotiationService.Start()
+	Logger.info(SCOPE, "NegotiationService iniciado.")
+end
+
+return NegotiationService
