@@ -81,31 +81,31 @@ local TIMING = table.freeze({
 	POP_IN = 0.22,
 	HOVER = 0.12,
 	BAR = 0.24,
-	NPC_RESPONSE_PAUSE_SECONDS = 1.2, -- pausa fixa antes da resposta do NPC (Seção 4.14)
+	NPC_RESPONSE_PAUSE_SECONDS = 1.2,
 	TYPEWRITER_CHAR_DELAY = 0.02,
 })
 
--- Slots prontos para arte final 9-slice (basta preencher `image = "rbxassetid://..."` depois).
+-- Arte final 9-slice enviada para o Roblox Asset Server (PNGs transparentes em assets/ui/).
 local ASSETS = table.freeze({
 	panelFrame = table.freeze({
-		image = "",
-		sliceCenter = Rect.new(24, 24, 232, 232),
-		sliceScale = 1.0,
+		image = "rbxassetid://136511877898165", -- 1014x640
+		sliceCenter = Rect.new(135, 135, 879, 505),
+		sliceScale = 0.36,
 	}),
 	headerRibbon = table.freeze({
-		image = "",
-		sliceCenter = Rect.new(32, 16, 224, 48),
+		image = "rbxassetid://80772269245890", -- 1024x477 (Fit para preservar arabesco!)
+		sliceCenter = Rect.new(180, 130, 844, 347),
 		sliceScale = 1.0,
 	}),
 	itemFrame = table.freeze({
-		image = "",
-		sliceCenter = Rect.new(28, 28, 228, 228),
-		sliceScale = 1.0,
+		image = "rbxassetid://105331348045183", -- 888x673
+		sliceCenter = Rect.new(125, 125, 763, 548),
+		sliceScale = 0.34,
 	}),
 	buttonBevel = table.freeze({
-		image = "",
-		sliceCenter = Rect.new(12, 12, 116, 52),
-		sliceScale = 1.0,
+		image = "rbxassetid://84891195006568", -- 1018x332 (branco/cinza p/ tingir via ImageColor3!)
+		sliceCenter = Rect.new(100, 80, 918, 252),
+		sliceScale = 0.22,
 	}),
 })
 
@@ -148,8 +148,8 @@ function UITheme.addStroke(parent: Instance, color: Color3, thickness: number, t
 	return s
 end
 
--- Aplica textura 9-slice se o asset estiver preenchido; caso contrário usa acabamento procedural limpo.
-function UITheme.applyNineSliceOverlay(parent: GuiObject, slot: NineSliceSlot, zIndex: number?): ImageLabel?
+-- Aplica textura 9-slice se o asset estiver preenchido; para headerRibbon usa Fit (preserva arabesco).
+function UITheme.applyNineSliceOverlay(parent: GuiObject, slot: NineSliceSlot, zIndex: number?, fitMode: boolean?): ImageLabel?
 	if slot.image == "" then
 		return nil
 	end
@@ -158,9 +158,13 @@ function UITheme.applyNineSliceOverlay(parent: GuiObject, slot: NineSliceSlot, z
 	img.BackgroundTransparency = 1
 	img.Size = UDim2.fromScale(1, 1)
 	img.Image = slot.image
-	img.ScaleType = Enum.ScaleType.Slice
-	img.SliceCenter = slot.sliceCenter
-	img.SliceScale = slot.sliceScale
+	if fitMode then
+		img.ScaleType = Enum.ScaleType.Fit
+	else
+		img.ScaleType = Enum.ScaleType.Slice
+		img.SliceCenter = slot.sliceCenter
+		img.SliceScale = slot.sliceScale
+	end
 	img.ZIndex = zIndex or parent.ZIndex
 	img.Parent = parent
 	return img
@@ -189,7 +193,7 @@ function UITheme.applyPanelStyle(
 	grad.Parent = frame
 end
 
--- Moldura ornamentada com borda dupla (dourada externa + marrom-dourada interna).
+-- Moldura ornamentada: usa PNG 9-slice quando disponível; fallback procedural caso vazio.
 function UITheme.createOrnamentFrame(
 	parent: Instance,
 	name: string,
@@ -203,27 +207,30 @@ function UITheme.createOrnamentFrame(
 	frame.Size = size
 	frame.Position = pos
 	frame.ZIndex = zIndex
-	UITheme.applyPanelStyle(frame, COLORS.CARD_INNER, COLORS.PANEL_BG_ALT, COLORS.BRONZE_DARK, RADII.PANEL, 2.5)
-	if slot then
-		UITheme.applyNineSliceOverlay(frame, slot, zIndex)
-	end
 
-	local inner = Instance.new("Frame")
-	inner.Name = "InnerTrim"
-	inner.AnchorPoint = Vector2.new(0.5, 0.5)
-	inner.Position = UDim2.fromScale(0.5, 0.5)
-	inner.Size = UDim2.new(1, -6, 1, -6)
-	inner.BackgroundTransparency = 1
-	inner.ZIndex = zIndex
-	UITheme.addCorner(inner, math.max(2, RADII.PANEL - 3))
-	UITheme.addStroke(inner, COLORS.GOLD_HIGHLIGHT, 1.5, 0.15)
-	inner.Parent = frame
+	if slot and slot.image ~= "" then
+		frame.BackgroundTransparency = 1
+		frame.BorderSizePixel = 0
+		UITheme.applyNineSliceOverlay(frame, slot, zIndex, false)
+	else
+		UITheme.applyPanelStyle(frame, COLORS.CARD_INNER, COLORS.PANEL_BG_ALT, COLORS.BRONZE_DARK, RADII.PANEL, 2.5)
+		local inner = Instance.new("Frame")
+		inner.Name = "InnerTrim"
+		inner.AnchorPoint = Vector2.new(0.5, 0.5)
+		inner.Position = UDim2.fromScale(0.5, 0.5)
+		inner.Size = UDim2.new(1, -6, 1, -6)
+		inner.BackgroundTransparency = 1
+		inner.ZIndex = zIndex
+		UITheme.addCorner(inner, math.max(2, RADII.PANEL - 3))
+		UITheme.addStroke(inner, COLORS.GOLD_HIGHLIGHT, 1.5, 0.15)
+		inner.Parent = frame
+	end
 
 	frame.Parent = parent
 	return frame
 end
 
--- Botão chanfrado com alto contraste, gradiente vertical e feedback de hover/press.
+-- Botão chanfrado com arte 9-slice tingida por ImageColor3 + feedback de hover/press.
 function UITheme.createBeveledButton(
 	parent: Instance,
 	name: string,
@@ -235,57 +242,92 @@ function UITheme.createBeveledButton(
 	zIndex: number?,
 	connectFn: ((RBXScriptConnection) -> ())?
 ): TextButton
+	local z = zIndex or 12
 	local btn = Instance.new("TextButton")
 	btn.Name = name
 	btn.Text = text
 	btn.Size = size
 	btn.Position = pos
-	btn.BackgroundColor3 = baseColor
 	btn.AutoButtonColor = false
 	btn.Font = FONTS.SUBTITLE
 	btn.TextSize = textSize or 14
 	btn.TextColor3 = COLORS.TEXT_ON_DARK
 	btn.BorderSizePixel = 0
-	btn.ZIndex = zIndex or 12
+	btn.ZIndex = z
 	btn.Selectable = true
-	UITheme.addCorner(btn, RADII.BUTTON)
-	local stroke = UITheme.addStroke(btn, darken(baseColor, 0.36), 2.0, 0)
-	local grad = Instance.new("UIGradient")
-	grad.Rotation = 90
-	grad.Color = ColorSequence.new({
-		ColorSequenceKeypoint.new(0, lighten(baseColor, 0.16)),
-		ColorSequenceKeypoint.new(0.55, baseColor),
-		ColorSequenceKeypoint.new(1, darken(baseColor, 0.14)),
-	})
-	grad.Parent = btn
 
 	local textStroke = Instance.new("UIStroke")
-	textStroke.Color = darken(baseColor, 0.45)
-	textStroke.Thickness = 1.2
-	textStroke.Transparency = 0.25
+	textStroke.Color = darken(baseColor, 0.55)
+	textStroke.Thickness = 1.4
+	textStroke.Transparency = 0.2
 	textStroke.Parent = btn
 
-	local hoverColor = lighten(baseColor, 0.14)
-	local pressColor = darken(baseColor, 0.10)
+	local hoverColor = lighten(baseColor, 0.16)
+	local pressColor = darken(baseColor, 0.14)
+
+	local art: ImageLabel? = nil
+	if ASSETS.buttonBevel.image ~= "" then
+		btn.BackgroundTransparency = 1
+		art = UITheme.applyNineSliceOverlay(btn, ASSETS.buttonBevel, z - 1, false)
+		if art then
+			art.ImageColor3 = baseColor
+			art.ZIndex = z
+		end
+		-- Garante texto acima da imagem
+		local lbl = Instance.new("TextLabel")
+		lbl.Name = "ButtonLabel"
+		lbl.Size = UDim2.fromScale(1, 1)
+		lbl.BackgroundTransparency = 1
+		lbl.Font = FONTS.SUBTITLE
+		lbl.TextSize = textSize or 14
+		lbl.TextColor3 = COLORS.TEXT_ON_DARK
+		lbl.Text = text
+		lbl.ZIndex = z + 1
+		lbl.Parent = btn
+		local ls = Instance.new("UIStroke")
+		ls.Color = darken(baseColor, 0.55)
+		ls.Thickness = 1.4
+		ls.Transparency = 0.15
+		ls.Parent = lbl
+		btn.Text = ""
+	else
+		btn.BackgroundColor3 = baseColor
+		UITheme.addCorner(btn, RADII.BUTTON)
+		UITheme.addStroke(btn, darken(baseColor, 0.36), 2.0, 0)
+	end
 
 	local c1 = btn.MouseEnter:Connect(function()
 		if btn.Active then
-			TweenService:Create(btn, TweenInfo.new(TIMING.HOVER), { BackgroundColor3 = hoverColor }):Play()
-			stroke.Color = COLORS.GOLD_HIGHLIGHT
+			if art then
+				TweenService:Create(art, TweenInfo.new(TIMING.HOVER), { ImageColor3 = hoverColor }):Play()
+			else
+				TweenService:Create(btn, TweenInfo.new(TIMING.HOVER), { BackgroundColor3 = hoverColor }):Play()
+			end
 		end
 	end)
 	local c2 = btn.MouseLeave:Connect(function()
-		TweenService:Create(btn, TweenInfo.new(TIMING.HOVER), { BackgroundColor3 = baseColor }):Play()
-		stroke.Color = darken(baseColor, 0.36)
+		if art then
+			TweenService:Create(art, TweenInfo.new(TIMING.HOVER), { ImageColor3 = baseColor }):Play()
+		else
+			TweenService:Create(btn, TweenInfo.new(TIMING.HOVER), { BackgroundColor3 = baseColor }):Play()
+		end
 	end)
 	local c3 = btn.MouseButton1Down:Connect(function()
 		if btn.Active then
-			TweenService:Create(btn, TweenInfo.new(0.06), { BackgroundColor3 = pressColor }):Play()
+			if art then
+				TweenService:Create(art, TweenInfo.new(0.06), { ImageColor3 = pressColor }):Play()
+			else
+				TweenService:Create(btn, TweenInfo.new(0.06), { BackgroundColor3 = pressColor }):Play()
+			end
 		end
 	end)
 	local c4 = btn.MouseButton1Up:Connect(function()
 		if btn.Active then
-			TweenService:Create(btn, TweenInfo.new(0.08), { BackgroundColor3 = hoverColor }):Play()
+			if art then
+				TweenService:Create(art, TweenInfo.new(0.08), { ImageColor3 = hoverColor }):Play()
+			else
+				TweenService:Create(btn, TweenInfo.new(0.08), { BackgroundColor3 = hoverColor }):Play()
+			end
 		end
 	end)
 	if connectFn then

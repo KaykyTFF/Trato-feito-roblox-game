@@ -242,25 +242,31 @@ local function buildUi(playerGui: PlayerGui)
 		11,
 		UITheme.ASSETS.panelFrame
 	)
-	UITheme.addStroke(outerFrame, C.GOLD_FRAME, 4.0, 0)
 
-	-- Faixa dourada centralizada no topo
+	-- Faixa dourada centralizada no topo (usa PNG Fit p/ preservar o arabesco barroco!)
 	local headerRibbon = Instance.new("Frame")
 	headerRibbon.Name = "HeaderRibbon"
 	headerRibbon.AnchorPoint = Vector2.new(0.5, 0)
-	headerRibbon.Position = UDim2.new(0.5, 0, 0, -2)
-	headerRibbon.Size = UDim2.new(0.54, 0, 0, 42)
+	headerRibbon.Position = UDim2.new(0.5, 0, 0, -44)
+	headerRibbon.Size = UDim2.new(0.58, 0, 0, 118)
+	headerRibbon.BackgroundTransparency = 1
+	headerRibbon.BorderSizePixel = 0
 	headerRibbon.ZIndex = 15
-	UITheme.applyPanelStyle(headerRibbon, C.GOLD_HIGHLIGHT, C.GOLD_FRAME, C.BRONZE_DARK, R.CARD, 2.5)
-	UITheme.applyNineSliceOverlay(headerRibbon, UITheme.ASSETS.headerRibbon, 15)
+	if UITheme.ASSETS.headerRibbon.image ~= "" then
+		UITheme.applyNineSliceOverlay(headerRibbon, UITheme.ASSETS.headerRibbon, 15, true)
+	else
+		UITheme.applyPanelStyle(headerRibbon, C.GOLD_HIGHLIGHT, C.GOLD_FRAME, C.BRONZE_DARK, R.CARD, 2.5)
+	end
 	headerRibbon.Parent = dealWindow
 
 	local headerTitle = Instance.new("TextLabel")
 	headerTitle.Name = "TitleLabel"
-	headerTitle.Size = UDim2.fromScale(1, 1)
+	headerTitle.AnchorPoint = Vector2.new(0.5, 0.5)
+	headerTitle.Position = UDim2.fromScale(0.5, 0.57)
+	headerTitle.Size = UDim2.fromScale(0.76, 0.38)
 	headerTitle.BackgroundTransparency = 1
 	headerTitle.Font = F.TITLE
-	headerTitle.TextSize = 20
+	headerTitle.TextSize = 19
 	headerTitle.TextColor3 = C.TEXT_PRIMARY
 	headerTitle.Text = "TRATO FEITO — NEGOCIAÇÃO"
 	headerTitle.ZIndex = 16
@@ -826,10 +832,15 @@ local function buildUi(playerGui: PlayerGui)
 		stepUpBtn.Active = enabled
 		stepDownBtn.Active = enabled
 		local alpha = enabled and 0 or 0.45
-		sendCounterBtn.TextTransparency = alpha
-		acceptBtn.TextTransparency = alpha
-		rejectBtn.TextTransparency = alpha
-		apprenticeBtn.TextTransparency = apprenticeBtn.Active and 0 or 0.45
+		for _, btn in ipairs({ sendCounterBtn, acceptBtn, rejectBtn, apprenticeBtn }) do
+			local a = btn.Active and 0 or 0.45
+			local btnLbl = btn:FindFirstChild("ButtonLabel") :: TextLabel?
+			if btnLbl then
+				btnLbl.TextTransparency = a
+			else
+				btn.TextTransparency = a
+			end
+		end
 	end
 
 	local function playDialogueTypewriter(text: string, delayBefore: number)
