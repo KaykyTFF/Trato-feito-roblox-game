@@ -337,8 +337,39 @@ function NegotiationService.Init()
 	end))
 end
 
+local function isPlayerInNegotiationZone(player: Player): boolean
+	local character = player.Character
+	local hrp = character and character:FindFirstChild("HumanoidRootPart")
+	local map = workspace:FindFirstChild("Map")
+	if not hrp or not hrp:IsA("BasePart") or not map then
+		return false
+	end
+
+	local shop = map:FindFirstChild("PlayerPawnShop")
+	local shopZones = (shop and shop:FindFirstChild("ShopZones")) or map:FindFirstChild("ShopZones")
+	local playerZone = shopZones and shopZones:FindFirstChild("PlayerZone")
+	local hitbox = playerZone and playerZone:FindFirstChild("HitboxVolume")
+	if hitbox and hitbox:IsA("BasePart") then
+		local lp = hitbox.CFrame:PointToObjectSpace(hrp.Position)
+		local half = hitbox.Size * 0.5
+		return math.abs(lp.X) <= half.X
+			and math.abs(lp.Z) <= half.Z
+			and math.abs(lp.Y) <= (half.Y + 2.0)
+	end
+
+	local counter = (shop and shop:FindFirstChild("Counter")) or map:FindFirstChild("Counter")
+	if not counter or not counter:IsA("BasePart") then
+		return false
+	end
+	local localPos = counter.CFrame:PointToObjectSpace(hrp.Position)
+	return math.abs(localPos.X) <= (counter.Size.X * 0.5 + 2.5)
+		and localPos.Z <= -0.5
+		and localPos.Z >= -9.0
+		and math.abs(localPos.Y) <= 8
+end
+
 function NegotiationService.Start()
-	-- Decaimento contínuo da paciência enquanto o NPC espera no balcão (mesmo se o jogador sair da área!)
+	-- Decaimento contínuo da paciência SOMENTE quando o jogador estiver FORA da zona do balcão.
 	task.spawn(function()
 		local interval = NegotiationConfig.PATIENCE_UPDATE_INTERVAL_SECONDS
 		local decayPerTick = NegotiationConfig.PATIENCE_DECAY_PER_SECOND * interval
@@ -348,14 +379,16 @@ function NegotiationService.Start()
 				if neg.hasArrived then
 					local player = Players:GetPlayerByUserId(userId)
 					if player then
-						neg.tolerance = math.max(0, neg.tolerance - decayPerTick)
-						if neg.tolerance <= 0 then
-							PawnDataService.adjustReputation(player, -NegotiationConfig.REP_LOSS_WALK_AWAY)
-							DayCycleService.recordDealLost(player)
-							closeNegotiation(player, pickLine(neg.personality.dialogues.walkAway))
-							sendFeedback(player, false, string.format("%s cansou de esperar e foi embora!", neg.npcName))
-						else
-							pushOffer(player, neg, neg.lastDialogue)
+						if not isPlayerInNegotiationZone(player) then
+							neg.tolerance = math.max(0, neg.tolerance - decayPerTick)
+							if neg.tolerance <= 0 then
+								PawnDataService.adjustReputation(player, -NegotiationConfig.REP_LOSS_WALK_AWAY)
+								DayCycleService.recordDealLost(player)
+								closeNegotiation(player, pickLine(neg.personality.dialogues.walkAway))
+								sendFeedback(player, false, string.format("%s cansou de esperar e foi embora!", neg.npcName))
+							else
+								pushOffer(player, neg, neg.lastDialogue)
+							end
 						end
 					else
 						activeByUserId[userId] = nil
@@ -365,7 +398,7 @@ function NegotiationService.Start()
 		end
 	end)
 
-	Logger.info(SCOPE, "NegotiationService iniciado (com perda de paciência por tempo).")
+	Logger.info(SCOPE, "NegotiationService iniciado (paciência só cai fora da zona do balcão).")
 end
 
 return NegotiationService
